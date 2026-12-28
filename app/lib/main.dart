@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import 'data/cache/cache_manager.dart';
@@ -6,6 +7,7 @@ import 'data/local/local_book_importer.dart';
 import 'data/source/book_source_engine.dart';
 import 'data/source/builtin_sources.dart';
 import 'data/sync/webdav_sync_service.dart';
+import 'ui/discover/webview_html_fetcher.dart';
 import 'ui/home_shell.dart';
 
 Future<void> main() async {
@@ -16,7 +18,15 @@ Future<void> main() async {
   await BuiltinBookSources.seedIfEmpty(db);
   final importer = LocalBookImporter(db: db);
   final cacheManager = CacheManager(db: db);
-  final sourceEngine = BookSourceEngine(db: db, cacheManager: cacheManager);
+  final isMobile = !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+  final webFetcher = isMobile ? WebViewHtmlFetcher() : null;
+  final sourceEngine = BookSourceEngine(
+    db: db,
+    cacheManager: cacheManager,
+    browserHtmlFallback: webFetcher?.fetch,
+  );
   final syncManager = SyncManager(db: db);
   runApp(
     LightNovelReaderApp(

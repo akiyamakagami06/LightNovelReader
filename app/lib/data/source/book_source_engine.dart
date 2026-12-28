@@ -37,28 +37,46 @@ class RemoteBookDetail {
   final List<Chapter> chapters;
 }
 
+typedef BrowserHtmlFallback = Future<({String url, String html})?> Function(
+  Uri uri,
+);
+
 class BookSourceEngine {
   BookSourceEngine({
     required this.db,
     required this.cacheManager,
     http.Client? client,
+    this.browserHtmlFallback,
   }) : _client = client ?? http.Client();
 
   final AppDatabase db;
   final CacheManager cacheManager;
   final http.Client _client;
+  BrowserHtmlFallback? browserHtmlFallback;
 
   String _cookieKey(String sourceId) => 'source.cookie.$sourceId';
+  String _uaKey(String sourceId) => 'source.ua.$sourceId';
 
   Future<String> getCookie(String sourceId) async =>
       (await db.getSetting(_cookieKey(sourceId))) ?? '';
 
-  Future<void> saveCookie(String sourceId, String cookie) async {
+  Future<String> getUserAgent(String sourceId) async =>
+      (await db.getSetting(_uaKey(sourceId))) ?? '';
+
+  Future<void> saveCookie(
+    String sourceId,
+    String cookie, {
+    String? userAgent,
+  }) async {
     await db.setSetting(_cookieKey(sourceId), cookie.trim());
+    if (userAgent != null && userAgent.trim().isNotEmpty) {
+      await db.setSetting(_uaKey(sourceId), userAgent.trim());
+    }
   }
 
   Future<void> clearCookie(String sourceId) async {
     await db.setSetting(_cookieKey(sourceId), '');
+    await db.setSetting(_uaKey(sourceId), '');
   }
 
   Future<bool> hasCookie(String sourceId) async =>
@@ -126,11 +144,13 @@ class BookSourceEngine {
       sourceId: source.id,
       headers: rule.headers,
     );
-    final htmlText = _decodeResponse(response, rule.charset);
-    _guardResponseHealth(response.statusCode, htmlText);
+    final (htmlText, baseUri) = await _resolveHtmlWithBrowserFallback(
+      uri: uri,
+      response: response,
+      charsetName: rule.charset,
+    );
 
     final doc = html_parser.parse(htmlText);
-    final baseUri = response.request?.url ?? uri;
     final listSelector = rule.discoverList.isNotEmpty
         ? rule.discoverList
         : rule.searchList;
@@ -155,11 +175,14 @@ class BookSourceEngine {
           ? rule.searchBody.replaceAll('{{key}}', encodedKey)
           : null,
     );
-    final htmlText = _decodeResponse(response, rule.charset);
-    _guardResponseHealth(response.statusCode, htmlText);
+    final (htmlText, baseUri) = await _resolveHtmlWithBrowserFallback(
+      uri: uri,
+      response: response,
+      charsetName: rule.charset,
+      allowFallback: rule.searchMethod == 'GET',
+    );
 
     final doc = html_parser.parse(htmlText);
-    final baseUri = response.request?.url ?? uri;
 
     // Wenku8 redirects directly to `/book/xxxx.htm` when there is an exact 1-book match.
     final cards = _parseBookCards(doc, baseUri, source.id, rule, rule.searchList);
@@ -234,10 +257,12 @@ class BookSourceEngine {
       sourceId: source.id,
       headers: rule.headers,
     );
-    final detailHtml = _decodeResponse(detailResp, rule.charset);
-    _guardResponseHealth(detailResp.statusCode, detailHtml);
+    final (detailHtml, detailBase) = await _resolveHtmlWithBrowserFallback(
+      uri: detailUri,
+      response: detailResp,
+      charsetName: rule.charset,
+    );
     final detailDoc = html_parser.parse(detailHtml);
-    final detailBase = detailResp.request?.url ?? detailUri;
 
     final title = rule.detailTitle.isNotEmpty
         ? _extractFromDoc(detailDoc, rule.detailTitle)
@@ -263,10 +288,13 @@ class BookSourceEngine {
           sourceId: source.id,
           headers: rule.headers,
         );
-        final tocHtml = _decodeResponse(tocResp, rule.charset);
-        _guardResponseHealth(tocResp.statusCode, tocHtml);
+        final (tocHtml, resolvedTocBase) = await _resolveHtmlWithBrowserFallback(
+          uri: tocUri,
+          response: tocResp,
+          charsetName: rule.charset,
+        );
         tocDoc = html_parser.parse(tocHtml);
-        tocBase = tocResp.request?.url ?? tocUri;
+        tocBase = resolvedTocBase;
       }
     }
 
@@ -351,10 +379,12 @@ class BookSourceEngine {
       sourceId: source.id,
       headers: rule.headers,
     );
-    final htmlText = _decodeResponse(resp, rule.charset);
-    _guardResponseHealth(resp.statusCode, htmlText);
+    final (htmlText, baseUri) = await _resolveHtmlWithBrowserFallback(
+      uri: uri,
+      response: resp,
+      charsetName: rule.charset,
+    );
     final doc = html_parser.parse(htmlText);
-    final baseUri = resp.request?.url ?? uri;
 
     for (final removeSel in rule.contentRemoveSelectors) {
       for (final el in doc.querySelectorAll(removeSel)) {
@@ -410,6 +440,30 @@ class BookSourceEngine {
     return null;
   }
 
+  Future<(String, Uri)> _resolveHtmlWithBrowserFallback({
+    required Uri uri,
+    required http.Response response,
+    required String charsetName,
+    bool allowFallback = true,
+  }) async {
+    final htmlText = _decodeResponse(response, charsetName);
+    final baseUri = response.request?.url ?? uri;
+    final blocked = response.statusCode == 403 ||
+        response.statusCode == 503 ||
+        _isCloudflareBlocked(response.statusCode, htmlText);
+
+    if (blocked && allowFallback && browserHtmlFallback != null) {
+      final fallback = await browserHtmlFallback!(uri);
+      if (fallback != null && fallback.html.isNotEmpty) {
+        final resolvedUri = Uri.tryParse(fallback.url) ?? uri;
+        _guardResponseHealth(200, fallback.html);
+        return (fallback.html, resolvedUri);
+      }
+    }
+    _guardResponseHealth(response.statusCode, htmlText);
+    return (htmlText, baseUri);
+  }
+
   Future<http.Response> _sendRequest(
     Uri uri, {
     String? sourceId,
@@ -418,10 +472,13 @@ class BookSourceEngine {
     String? body,
   }) async {
     final savedCookie = sourceId != null ? await getCookie(sourceId) : '';
+    final savedUa = sourceId != null ? await getUserAgent(sourceId) : '';
     final mergedHeaders = <String, String>{
-      'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+      'User-Agent': savedUa.isNotEmpty
+          ? savedUa
+          : 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
       ...headers,
+      if (savedUa.isNotEmpty) 'User-Agent': savedUa,
       if (savedCookie.isNotEmpty) 'Cookie': savedCookie,
     };
     if (method == 'POST') {

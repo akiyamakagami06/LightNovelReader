@@ -5,6 +5,7 @@ import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
 import '../../data/source/book_source_rule.dart';
 import '../reader/reader_page.dart';
+import 'web_login_page.dart';
 
 class DiscoverPage extends StatefulWidget {
   const DiscoverPage({
@@ -166,6 +167,35 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
   }
 
+  Future<void> _openBrowserVerify() async {
+    final source = _selected;
+    if (source == null) return;
+    final rule = BookSourceRule.fromJsonString(source.ruleJson);
+    final startUrl = rule.loginUrl.isNotEmpty
+        ? rule.loginUrl.replaceFirst('?do=submit', '')
+        : rule.baseUrl;
+    final result = await Navigator.of(context).push<WebLoginResult>(
+      MaterialPageRoute<WebLoginResult>(
+        builder: (context) => WebLoginPage(
+          title: '${source.name} · 网页验证/登录',
+          initialUrl: startUrl,
+        ),
+      ),
+    );
+    if (result != null) {
+      await widget.engine.saveCookie(
+        source.id,
+        result.cookie,
+        userAgent: result.userAgent,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('浏览器会话已同步，正在刷新榜单…')),
+      );
+      await _loadSources(autoFetch: true);
+    }
+  }
+
   Future<void> _openLoginDialog() async {
     final source = _selected;
     if (source == null) return;
@@ -190,6 +220,17 @@ class _DiscoverPageState extends State<DiscoverPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                FilledButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () {
+                          Navigator.pop(context, false);
+                          _openBrowserVerify();
+                        },
+                  icon: const Icon(Icons.public_rounded),
+                  label: const Text('打开内置浏览器登录 / 过验证（推荐）'),
+                ),
+                const SizedBox(height: 12),
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('账号密码')),
@@ -460,10 +501,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
                               const SizedBox(height: 16),
                               Wrap(
                                 spacing: 10,
+                                runSpacing: 8,
+                                alignment: WrapAlignment.center,
                                 children: [
-                                  FilledButton.tonal(
-                                    onPressed: _openLoginDialog,
-                                    child: const Text('账号登录 / 填 Cookie'),
+                                  FilledButton.icon(
+                                    onPressed: _openBrowserVerify,
+                                    icon: const Icon(Icons.public_rounded, size: 18),
+                                    label: const Text('内置浏览器验证 / 登录'),
                                   ),
                                   OutlinedButton(
                                     onPressed: () {

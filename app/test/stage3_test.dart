@@ -218,4 +218,57 @@ void main() {
     expect(feedBooks.length, 1);
     expect(feedBooks.first.title, '邻家天使');
   });
+
+  test('BookSourceEngine falls back to browserHtmlFallback on HTTP 403', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    final cacheDir = await Directory.systemTemp.createTemp('lnr_fallback_');
+    addTearDown(() async {
+      await db.close();
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    await BuiltinBookSources.seedIfEmpty(db);
+    final source = (await db.getBookSources()).first;
+    final cacheManager = CacheManager(
+      db: db,
+      cacheRootProvider: () async => cacheDir,
+    );
+
+    final mockClient = MockClient(
+      (_) async => http.Response('Just a moment... Cloudflare', 403),
+    );
+
+    var fallbackCalled = false;
+    final engine = BookSourceEngine(
+      db: db,
+      cacheManager: cacheManager,
+      client: mockClient,
+      browserHtmlFallback: (uri) async {
+        fallbackCalled = true;
+        return (
+          url: uri.toString(),
+          html: '''
+          <html><body><div id="content"><table class="grid"><tr><td>
+            <div>
+              <b><a href="/book/3003.htm">无职转生</a></b>
+              <img src="/cover/3003.jpg"/>
+              <div><p>作者:理不尽</p><p>分类</p><p>异世界转生。</p></div>
+            </div>
+          </td></tr></table></div></body></html>''',
+        );
+      },
+    );
+
+    final rule = BookSourceRule.fromJsonString(source.ruleJson);
+    final books = await engine.fetchDiscover(
+      source,
+      rule.discoverFeeds['最新更新']!,
+    );
+    expect(fallbackCalled, isTrue);
+    expect(books.length, 1);
+    expect(books.first.title, '无职转生');
+  });
 }
