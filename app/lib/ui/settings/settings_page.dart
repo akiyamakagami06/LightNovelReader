@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/cache/cache_manager.dart';
@@ -192,7 +193,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '所有在线章节和插图均存放在系统 Caches 目录，不占用 iCloud 备份；超过上限会自动清理最久未读的缓存。',
+                          defaultTargetPlatform == TargetPlatform.iOS
+                              ? '所有在线章节和插图均存放在系统 Caches 目录，不占用 iCloud 备份；超过上限会自动清理最久未读的缓存。'
+                              : '所有在线章节和插图均存放在应用缓存目录，超过上限会自动清理最久未读的缓存，不占用多余储存空间。',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                         const SizedBox(height: 16),

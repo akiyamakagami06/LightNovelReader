@@ -1,7 +1,8 @@
 import 'dart:convert';
 
 /// Human-readable JSON rule format for custom & built-in book sources.
-/// Selector syntax supports `cssSelector` (text) or `cssSelector@attrName` (attribute).
+/// Selector syntax supports `cssSelector` (text), `cssSelector@attrName` (attribute),
+/// and `cssSelector[index]@attrName`.
 class BookSourceRule {
   const BookSourceRule({
     required this.id,
@@ -9,6 +10,9 @@ class BookSourceRule {
     required this.baseUrl,
     this.charset = 'auto',
     this.headers = const {},
+    this.loginUrl = '',
+    this.discoverFeeds = const {},
+    this.discoverList = '',
     required this.searchUrl,
     this.searchMethod = 'GET',
     this.searchBody = '',
@@ -37,6 +41,9 @@ class BookSourceRule {
   final String baseUrl;
   final String charset;
   final Map<String, String> headers;
+  final String loginUrl;
+  final Map<String, String> discoverFeeds;
+  final String discoverList;
   final String searchUrl;
   final String searchMethod;
   final String searchBody;
@@ -65,6 +72,9 @@ class BookSourceRule {
     'baseUrl': baseUrl,
     'charset': charset,
     if (headers.isNotEmpty) 'headers': headers,
+    if (loginUrl.isNotEmpty) 'loginUrl': loginUrl,
+    if (discoverFeeds.isNotEmpty) 'discoverFeeds': discoverFeeds,
+    if (discoverList.isNotEmpty) 'discoverList': discoverList,
     'searchUrl': searchUrl,
     'searchMethod': searchMethod,
     if (searchBody.isNotEmpty) 'searchBody': searchBody,
@@ -117,6 +127,16 @@ class BookSourceRule {
       }
     }
 
+    final rawFeeds = map['discoverFeeds'];
+    final discoverFeeds = <String, String>{};
+    if (rawFeeds is Map) {
+      for (final entry in rawFeeds.entries) {
+        final k = '${entry.key}'.trim();
+        final v = '${entry.value}'.trim();
+        if (k.isNotEmpty && v.isNotEmpty) discoverFeeds[k] = v;
+      }
+    }
+
     final rawRemovals = map['contentRemoveSelectors'];
     final removals = <String>[
       if (rawRemovals is List)
@@ -130,6 +150,9 @@ class BookSourceRule {
       baseUrl: req('baseUrl'),
       charset: opt('charset', 'auto'),
       headers: headers,
+      loginUrl: opt('loginUrl'),
+      discoverFeeds: discoverFeeds,
+      discoverList: opt('discoverList'),
       searchUrl: req('searchUrl'),
       searchMethod: opt('searchMethod', 'GET').toUpperCase(),
       searchBody: opt('searchBody'),

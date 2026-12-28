@@ -48,6 +48,95 @@ class BookSourceEngine {
   final CacheManager cacheManager;
   final http.Client _client;
 
+  String _cookieKey(String sourceId) => 'source.cookie.$sourceId';
+
+  Future<String> getCookie(String sourceId) async =>
+      (await db.getSetting(_cookieKey(sourceId))) ?? '';
+
+  Future<void> saveCookie(String sourceId, String cookie) async {
+    await db.setSetting(_cookieKey(sourceId), cookie.trim());
+  }
+
+  Future<void> clearCookie(String sourceId) async {
+    await db.setSetting(_cookieKey(sourceId), '');
+  }
+
+  Future<bool> hasCookie(String sourceId) async =>
+      (await getCookie(sourceId)).isNotEmpty;
+
+  /// Logs in via standard web form (e.g. Wenku8 `login.php?do=submit`)
+  /// and persists returned session cookies for subsequent discover/search/read calls.
+  Future<String> loginWithPassword({
+    required BookSource source,
+    required String username,
+    required String password,
+  }) async {
+    final rule = BookSourceRule.fromJsonString(source.ruleJson);
+    if (rule.loginUrl.isEmpty) {
+      throw const FormatException('该书源未配置登录地址，请改用「粘贴 Cookie」方式');
+    }
+    final uri = Uri.parse(rule.loginUrl);
+    final encodedUser = _encodeQueryKeyword(username.trim(), rule.charset);
+    final encodedPass = _encodeQueryKeyword(password, rule.charset);
+    final body =
+        'username=$encodedUser&password=$encodedPass&usecookie=315360000&action=login&submit=%B5%C7%20%C2%BC';
+
+    final response = await _sendRequest(
+      uri,
+      sourceId: source.id,
+      method: 'POST',
+      headers: {
+        ...rule.headers,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body,
+    );
+
+    final cookieHeader = _extractCookiesFromHeaders(response.headers);
+    final htmlText = _decodeResponse(response, rule.charset);
+
+    if (_isCloudflareBlocked(response.statusCode, htmlText)) {
+      throw const FormatException(
+        '网站触发了 Cloudflare 防护，无法直接提交账号密码；请先在手机浏览器打开网站登录，再点「粘贴 Cookie」。',
+      );
+    }
+    if (cookieHeader.isEmpty) {
+      if (htmlText.contains('密码错误') || htmlText.contains('用户不存在')) {
+        throw const FormatException('账号或密码错误，请核对后重试');
+      }
+      throw const FormatException('未收到登录 Cookie，可能需要先在浏览器完成验证后粘贴 Cookie');
+    }
+
+    await saveCookie(source.id, cookieHeader);
+    return cookieHeader;
+  }
+
+  /// Fetches a discover feed (e.g., 最新更新 / 总排行榜 / 月排行榜 / 完结轻小说).
+  Future<List<RemoteBookSummary>> fetchDiscover(
+    BookSource source,
+    String feedUrlTemplate, {
+    int page = 1,
+  }) async {
+    final rule = BookSourceRule.fromJsonString(source.ruleJson);
+    final urlStr = feedUrlTemplate.replaceAll('{{page}}', '$page');
+    final uri = Uri.parse(urlStr);
+
+    final response = await _sendRequest(
+      uri,
+      sourceId: source.id,
+      headers: rule.headers,
+    );
+    final htmlText = _decodeResponse(response, rule.charset);
+    _guardResponseHealth(response.statusCode, htmlText);
+
+    final doc = html_parser.parse(htmlText);
+    final baseUri = response.request?.url ?? uri;
+    final listSelector = rule.discoverList.isNotEmpty
+        ? rule.discoverList
+        : rule.searchList;
+    return _parseBookCards(doc, baseUri, source.id, rule, listSelector);
+  }
+
   Future<List<RemoteBookSummary>> search(
     BookSource source,
     String keyword,
@@ -59,6 +148,7 @@ class BookSourceEngine {
 
     final response = await _sendRequest(
       uri,
+      sourceId: source.id,
       method: rule.searchMethod,
       headers: rule.headers,
       body: rule.searchBody.isNotEmpty
@@ -66,11 +156,49 @@ class BookSourceEngine {
           : null,
     );
     final htmlText = _decodeResponse(response, rule.charset);
+    _guardResponseHealth(response.statusCode, htmlText);
+
     final doc = html_parser.parse(htmlText);
     final baseUri = response.request?.url ?? uri;
 
+    // Wenku8 redirects directly to `/book/xxxx.htm` when there is an exact 1-book match.
+    final cards = _parseBookCards(doc, baseUri, source.id, rule, rule.searchList);
+    if (cards.isEmpty && baseUri.path.contains('/book/')) {
+      final directTitle = rule.detailTitle.isNotEmpty
+          ? _extractFromDoc(doc, rule.detailTitle)
+          : '';
+      if (directTitle.isNotEmpty) {
+        final rawCover = rule.detailCover.isNotEmpty
+            ? _extractFromDoc(doc, rule.detailCover)
+            : '';
+        return [
+          RemoteBookSummary(
+            sourceId: source.id,
+            title: directTitle,
+            bookUrl: baseUri.toString(),
+            author: rule.detailAuthor.isNotEmpty
+                ? _extractFromDoc(doc, rule.detailAuthor)
+                : '',
+            coverUrl: rawCover.isNotEmpty ? _resolveUrl(baseUri, rawCover) : '',
+            intro: rule.detailIntro.isNotEmpty
+                ? _extractFromDoc(doc, rule.detailIntro)
+                : '',
+          ),
+        ];
+      }
+    }
+    return cards;
+  }
+
+  List<RemoteBookSummary> _parseBookCards(
+    dom.Document doc,
+    Uri baseUri,
+    String sourceId,
+    BookSourceRule rule,
+    String listSelector,
+  ) {
     final results = <RemoteBookSummary>[];
-    for (final node in doc.querySelectorAll(rule.searchList)) {
+    for (final node in doc.querySelectorAll(listSelector)) {
       final title = _extract(node, rule.searchTitle);
       final rawUrl = _extract(node, rule.searchBookUrl);
       if (title.isEmpty || rawUrl.isEmpty) continue;
@@ -79,7 +207,7 @@ class BookSourceEngine {
           : '';
       results.add(
         RemoteBookSummary(
-          sourceId: source.id,
+          sourceId: sourceId,
           title: title,
           bookUrl: _resolveUrl(baseUri, rawUrl),
           author: rule.searchAuthor.isNotEmpty
@@ -101,8 +229,13 @@ class BookSourceEngine {
   ) async {
     final rule = BookSourceRule.fromJsonString(source.ruleJson);
     final detailUri = Uri.parse(summary.bookUrl);
-    final detailResp = await _sendRequest(detailUri, headers: rule.headers);
+    final detailResp = await _sendRequest(
+      detailUri,
+      sourceId: source.id,
+      headers: rule.headers,
+    );
     final detailHtml = _decodeResponse(detailResp, rule.charset);
+    _guardResponseHealth(detailResp.statusCode, detailHtml);
     final detailDoc = html_parser.parse(detailHtml);
     final detailBase = detailResp.request?.url ?? detailUri;
 
@@ -125,8 +258,14 @@ class BookSourceEngine {
       final rawTocUrl = _extractFromDoc(detailDoc, rule.tocUrl);
       if (rawTocUrl.isNotEmpty) {
         final tocUri = Uri.parse(_resolveUrl(detailBase, rawTocUrl));
-        final tocResp = await _sendRequest(tocUri, headers: rule.headers);
-        tocDoc = html_parser.parse(_decodeResponse(tocResp, rule.charset));
+        final tocResp = await _sendRequest(
+          tocUri,
+          sourceId: source.id,
+          headers: rule.headers,
+        );
+        final tocHtml = _decodeResponse(tocResp, rule.charset);
+        _guardResponseHealth(tocResp.statusCode, tocHtml);
+        tocDoc = html_parser.parse(tocHtml);
         tocBase = tocResp.request?.url ?? tocUri;
       }
     }
@@ -207,8 +346,13 @@ class BookSourceEngine {
     final rule = BookSourceRule.fromJsonString(source.ruleJson);
 
     final uri = Uri.parse(chapter.url);
-    final resp = await _sendRequest(uri, headers: rule.headers);
+    final resp = await _sendRequest(
+      uri,
+      sourceId: source.id,
+      headers: rule.headers,
+    );
     final htmlText = _decodeResponse(resp, rule.charset);
+    _guardResponseHealth(resp.statusCode, htmlText);
     final doc = html_parser.parse(htmlText);
     final baseUri = resp.request?.url ?? uri;
 
@@ -253,7 +397,11 @@ class BookSourceEngine {
       }
     }
 
-    final resp = await _sendRequest(Uri.parse(imageUrl), headers: headers);
+    final resp = await _sendRequest(
+      Uri.parse(imageUrl),
+      sourceId: sourceId,
+      headers: headers,
+    );
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
       final bytes = resp.bodyBytes;
       await cacheManager.putBytes(cacheKey, bytes, extension: '.img');
@@ -264,14 +412,17 @@ class BookSourceEngine {
 
   Future<http.Response> _sendRequest(
     Uri uri, {
+    String? sourceId,
     String method = 'GET',
     Map<String, String> headers = const {},
     String? body,
   }) async {
+    final savedCookie = sourceId != null ? await getCookie(sourceId) : '';
     final mergedHeaders = <String, String>{
       'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36',
+          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
       ...headers,
+      if (savedCookie.isNotEmpty) 'Cookie': savedCookie,
     };
     if (method == 'POST') {
       return _client
@@ -281,6 +432,47 @@ class BookSourceEngine {
     return _client
         .get(uri, headers: mergedHeaders)
         .timeout(const Duration(seconds: 20));
+  }
+
+  bool _isCloudflareBlocked(int statusCode, String htmlText) {
+    final lower = htmlText.toLowerCase();
+    return (statusCode == 403 || statusCode == 503) &&
+        (lower.contains('just a moment') ||
+            lower.contains('cf-browser-verification') ||
+            lower.contains('cloudflare'));
+  }
+
+  void _guardResponseHealth(int statusCode, String htmlText) {
+    if (_isCloudflareBlocked(statusCode, htmlText)) {
+      throw const FormatException(
+        '网站触发了 Cloudflare 防护（403/503）。请先用手机浏览器打开该网站并通过验证，再点右上角账号按钮粘贴 Cookie。',
+      );
+    }
+    if (htmlText.contains('请先登录') ||
+        htmlText.contains('您还没有登录') ||
+        (htmlText.contains('login.php') && htmlText.contains('用户登录'))) {
+      throw const FormatException(
+        '该页面需要登录轻小说文库账号，请点击右上角「账号登录」按钮登录后刷新。',
+      );
+    }
+    if (statusCode >= 400) {
+      throw FormatException('网站返回错误状态码（HTTP $statusCode）');
+    }
+  }
+
+  String _extractCookiesFromHeaders(Map<String, String> headers) {
+    final raw = headers['set-cookie'] ?? '';
+    if (raw.isEmpty) return '';
+    final pairs = <String>[];
+    // Split combined set-cookie header safely (ignoring Expires=Mon, 01 Jan ... commas).
+    final parts = raw.split(RegExp(r',(?=\s*[A-Za-z0-9_\-]+=)'));
+    for (final part in parts) {
+      final firstSegment = part.split(';').first.trim();
+      if (firstSegment.contains('=')) {
+        pairs.add(firstSegment);
+      }
+    }
+    return pairs.join('; ');
   }
 
   String _encodeQueryKeyword(String keyword, String charsetName) {
@@ -324,7 +516,6 @@ class BookSourceEngine {
   String _extractVolumeIfMatched(dom.Element node, String expr) {
     final (selector, attr) = _splitExpr(expr);
     if (selector.isEmpty) return '';
-    // Check if the node itself matches a simple class selector like `td.vcss`
     if (selector.contains('.')) {
       final parts = selector.split('.');
       final tagPart = parts.first.toLowerCase();

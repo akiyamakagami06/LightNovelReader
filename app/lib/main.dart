@@ -54,10 +54,22 @@ class LightNovelReaderApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF5B7B7A),
-          surface: const Color(0xFFF8F6F1),
+          seedColor: const Color(0xFF4D6D6A),
+          surface: const Color(0xFFF6F2E9),
         ),
-        scaffoldBackgroundColor: const Color(0xFFF8F6F1),
+        scaffoldBackgroundColor: const Color(0xFFF6F2E9),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFFF6F2E9),
+          surfaceTintColor: Colors.transparent,
+        ),
+        cardTheme: CardThemeData(
+          color: const Color(0xFFFFFDFA),
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: Color(0xFFE8E1D3)),
+          ),
+        ),
       ),
       darkTheme: ThemeData(
         useMaterial3: true,

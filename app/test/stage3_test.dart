@@ -150,4 +150,72 @@ void main() {
     expect(img, fakePng);
     expect(await cacheManager.cachedFileCount(), 2);
   });
+
+  test('BookSourceEngine supports login cookie persistence and discover feeds', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    final cacheDir = await Directory.systemTemp.createTemp('lnr_login_test_');
+    addTearDown(() async {
+      await db.close();
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    await BuiltinBookSources.seedIfEmpty(db);
+    final source = (await db.getBookSources()).first;
+    final cacheManager = CacheManager(
+      db: db,
+      cacheRootProvider: () async => cacheDir,
+    );
+
+    String? seenCookie;
+    final mockClient = MockClient((request) async {
+      if (request.url.path.endsWith('/login.php')) {
+        return http.Response.bytes(
+          gbk.encode('登录成功'),
+          200,
+          headers: {
+            'set-cookie': 'jieqiUserInfo=abc123; path=/, PHPSESSID=xyz789; path=/',
+          },
+        );
+      }
+      if (request.url.path.endsWith('/toplist.php')) {
+        seenCookie = request.headers['Cookie'];
+        const html = '''
+        <html><body><div id="content"><table class="grid"><tr><td>
+          <div>
+            <b><a href="/book/2002.htm">邻家天使</a></b>
+            <img src="/cover/2002.jpg"/>
+            <div><p>作者:佐伯</p><p>分类</p><p>校园恋爱日常。</p></div>
+          </div>
+        </td></tr></table></div></body></html>''';
+        return http.Response.bytes(gbk.encode(html), 200);
+      }
+      return http.Response('Not Found', 404);
+    });
+
+    final engine = BookSourceEngine(
+      db: db,
+      cacheManager: cacheManager,
+      client: mockClient,
+    );
+
+    final cookie = await engine.loginWithPassword(
+      source: source,
+      username: 'tester',
+      password: 'pw',
+    );
+    expect(cookie, contains('jieqiUserInfo=abc123'));
+    expect(await engine.hasCookie(source.id), isTrue);
+
+    final rule = BookSourceRule.fromJsonString(source.ruleJson);
+    final feedBooks = await engine.fetchDiscover(
+      source,
+      rule.discoverFeeds['最新更新']!,
+    );
+    expect(seenCookie, contains('jieqiUserInfo=abc123'));
+    expect(feedBooks.length, 1);
+    expect(feedBooks.first.title, '邻家天使');
+  });
 }
