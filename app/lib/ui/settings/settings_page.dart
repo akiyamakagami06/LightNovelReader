@@ -1,0 +1,346 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/cache/cache_manager.dart';
+import '../../data/sync/webdav_sync_service.dart';
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({
+    super.key,
+    required this.cacheManager,
+    required this.syncManager,
+    this.onDataSynced,
+  });
+
+  final CacheManager cacheManager;
+  final SyncManager syncManager;
+  final VoidCallback? onDataSynced;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  final TextEditingController _urlController = TextEditingController();
+  final TextEditingController _userController = TextEditingController();
+  final TextEditingController _passController = TextEditingController();
+
+  int _usedBytes = 0;
+  int _maxBytes = CacheManager.defaultMaxBytes;
+  int _fileCount = 0;
+  bool _loading = true;
+
+  bool _syncEnabled = false;
+  int _lastSyncAt = 0;
+  bool _syncBusy = false;
+  String? _syncStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshAll();
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _userController.dispose();
+    _passController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshAll() async {
+    final used = await widget.cacheManager.totalCachedBytes();
+    final max = await widget.cacheManager.getMaxBytes();
+    final count = await widget.cacheManager.cachedFileCount();
+    final syncCfg = await widget.syncManager.loadConfig();
+    if (!mounted) return;
+    setState(() {
+      _usedBytes = used;
+      _maxBytes = max;
+      _fileCount = count;
+      _syncEnabled = syncCfg.enabled;
+      _lastSyncAt = syncCfg.lastSyncAt;
+      _urlController.text = syncCfg.baseUrl;
+      _userController.text = syncCfg.username;
+      _passController.text = syncCfg.password;
+      _loading = false;
+    });
+  }
+
+  WebDavConfig _currentFormConfig() => WebDavConfig(
+    enabled: _syncEnabled,
+    baseUrl: _urlController.text.trim(),
+    username: _userController.text.trim(),
+    password: _passController.text,
+    lastSyncAt: _lastSyncAt,
+  );
+
+  Future<void> _saveAndTestWebDav() async {
+    setState(() {
+      _syncBusy = true;
+      _syncStatus = '正在测试 WebDAV 连接…';
+    });
+    final cfg = _currentFormConfig();
+    try {
+      await widget.syncManager.saveConfig(cfg);
+      await widget.syncManager.testConfig(cfg);
+      if (!mounted) return;
+      setState(() => _syncStatus = '连接成功！配置已保存');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _syncStatus = '连接失败：$e');
+    } finally {
+      if (mounted) setState(() => _syncBusy = false);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    setState(() {
+      _syncBusy = true;
+      _syncStatus = '正在同步书架、进度、书签与书源…';
+    });
+    final cfg = _currentFormConfig();
+    try {
+      await widget.syncManager.saveConfig(cfg);
+      final result = await widget.syncManager.syncNow(overrideConfig: cfg);
+      widget.onDataSynced?.call();
+      if (!mounted) return;
+      setState(() {
+        _lastSyncAt = result.syncedAt;
+        _syncStatus =
+            '同步完成：${result.bookCount} 本书、${result.progressCount} 条进度、${result.sourceCount} 个书源';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _syncStatus = '同步失败：$e');
+    } finally {
+      if (mounted) setState(() => _syncBusy = false);
+    }
+  }
+
+  Future<void> _setLimitMb(int mb) async {
+    await widget.cacheManager.setMaxBytes(mb * 1024 * 1024);
+    await _refreshAll();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('在线缓存上限已设为 $mb MB，超限旧缓存会自动清理')),
+    );
+  }
+
+  Future<void> _clearCache() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('清空在线缓存'),
+        content: const Text('只清理可重新下载的在线章节和插图缓存，不会删除书架、进度、书签和本地导入书籍。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('清空'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.cacheManager.clearAll();
+      await _refreshAll();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('在线缓存已清空')),
+      );
+    }
+  }
+
+  String _formatTime(int ms) {
+    if (ms <= 0) return '尚未同步';
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+    return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} '
+        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = _maxBytes > 0 ? (_usedBytes / _maxBytes).clamp(0.0, 1.0) : 0.0;
+    final currentMb = (_maxBytes / (1024 * 1024)).round();
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('设置')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.cleaning_services_rounded),
+                            const SizedBox(width: 8),
+                            Text(
+                              '储存空间与缓存治理',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '所有在线章节和插图均存放在系统 Caches 目录，不占用 iCloud 备份；超过上限会自动清理最久未读的缓存。',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '当前已用：${CacheManager.formatBytes(_usedBytes)}（$_fileCount 个文件）',
+                            ),
+                            Text('上限：$currentMb MB'),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        LinearProgressIndicator(value: ratio),
+                        const SizedBox(height: 16),
+                        const Text('缓存容量上限'),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final mb in CacheManager.presetLimitsMb)
+                              ChoiceChip(
+                                label: Text('$mb MB'),
+                                selected: currentMb == mb,
+                                onSelected: (_) => _setLimitMb(mb),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _refreshAll,
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('刷新统计'),
+                            ),
+                            const SizedBox(width: 12),
+                            FilledButton.tonalIcon(
+                              onPressed: _clearCache,
+                              icon: const Icon(Icons.delete_sweep_rounded),
+                              label: const Text('一键清空缓存'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.cloud_sync_rounded),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'WebDAV 自动云同步',
+                                  style: Theme.of(context).textTheme.titleMedium,
+                                ),
+                              ],
+                            ),
+                            Switch(
+                              value: _syncEnabled,
+                              onChanged: (v) async {
+                                setState(() => _syncEnabled = v);
+                                await widget.syncManager.saveConfig(
+                                  _currentFormConfig(),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                        Text(
+                          '仅同步几 KB 的书架、阅读进度、书签与书源，按较新时间自动合并（推荐坚果云或自建 WebDAV）。',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _urlController,
+                          decoration: const InputDecoration(
+                            labelText: 'WebDAV 目录地址',
+                            hintText: 'https://dav.jianguoyun.com/dav/LightNovelReader',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _userController,
+                          decoration: const InputDecoration(
+                            labelText: '账号 / 邮箱',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _passController,
+                          obscureText: true,
+                          decoration: const InputDecoration(
+                            labelText: '应用密码（非登录密码）',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '上次同步：${_formatTime(_lastSyncAt)}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        if (_syncStatus != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            _syncStatus!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            OutlinedButton(
+                              onPressed: _syncBusy ? null : _saveAndTestWebDav,
+                              child: const Text('保存并测试'),
+                            ),
+                            const SizedBox(width: 12),
+                            FilledButton.icon(
+                              onPressed: _syncBusy ? null : _syncNow,
+                              icon: const Icon(Icons.sync_rounded),
+                              label: const Text('立即同步'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}

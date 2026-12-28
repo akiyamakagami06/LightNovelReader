@@ -1,0 +1,145 @@
+import 'dart:convert';
+
+import '../models.dart';
+
+class SyncSnapshot {
+  const SyncSnapshot({
+    this.schemaVersion = 1,
+    required this.deviceId,
+    required this.updatedAt,
+    required this.books,
+    required this.progress,
+    required this.bookmarks,
+    required this.sources,
+  });
+
+  final int schemaVersion;
+  final String deviceId;
+  final int updatedAt;
+  final List<Book> books;
+  final Map<String, ReadingProgress> progress;
+  final List<Bookmark> bookmarks;
+  final List<BookSource> sources;
+
+  Map<String, Object?> toJson() => {
+    'schemaVersion': schemaVersion,
+    'deviceId': deviceId,
+    'updatedAt': updatedAt,
+    'books': [for (final b in books) b.toMap()],
+    'progress': {
+      for (final entry in progress.entries) entry.key: entry.value.toMap(),
+    },
+    'bookmarks': [for (final bm in bookmarks) bm.toMap()],
+    'sources': [for (final s in sources) s.toMap()],
+  };
+
+  String encodeJson() => jsonEncode(toJson());
+
+  factory SyncSnapshot.decodeJson(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('云端同步文件格式无效');
+    }
+    final version = decoded['schemaVersion'] as int? ?? 1;
+    if (version != 1) {
+      throw FormatException('不支持的同步文件版本：$version');
+    }
+
+    final books = <Book>[
+      if (decoded['books'] is List)
+        for (final item in decoded['books'] as List)
+          if (item is Map<String, dynamic>) Book.fromMap(item),
+    ];
+
+    final progress = <String, ReadingProgress>{};
+    if (decoded['progress'] is Map) {
+      for (final entry in (decoded['progress'] as Map).entries) {
+        if (entry.value is Map<String, dynamic>) {
+          progress['${entry.key}'] = ReadingProgress.fromMap(
+            entry.value as Map<String, dynamic>,
+          );
+        }
+      }
+    }
+
+    final bookmarks = <Bookmark>[
+      if (decoded['bookmarks'] is List)
+        for (final item in decoded['bookmarks'] as List)
+          if (item is Map<String, dynamic>) Bookmark.fromMap(item),
+    ];
+
+    final sources = <BookSource>[
+      if (decoded['sources'] is List)
+        for (final item in decoded['sources'] as List)
+          if (item is Map<String, dynamic>) BookSource.fromMap(item),
+    ];
+
+    return SyncSnapshot(
+      schemaVersion: version,
+      deviceId: (decoded['deviceId'] as String?) ?? 'unknown',
+      updatedAt: (decoded['updatedAt'] as int?) ?? 0,
+      books: books,
+      progress: progress,
+      bookmarks: bookmarks,
+      sources: sources,
+    );
+  }
+}
+
+/// Deterministic, idempotent merge: per-record newest `updatedAt` always wins.
+/// Newer reading progress on either Android or iOS is never overwritten by an older device.
+SyncSnapshot mergeSyncSnapshots(
+  SyncSnapshot local,
+  SyncSnapshot remote, {
+  required String deviceId,
+  int? nowMs,
+}) {
+  final bookMap = <String, Book>{for (final b in local.books) b.id: b};
+  for (final r in remote.books) {
+    final l = bookMap[r.id];
+    if (l == null || r.updatedAt > l.updatedAt) {
+      // Preserve local file path if this device already holds a local copy.
+      bookMap[r.id] = l != null && l.isLocal && l.localPath.isNotEmpty
+          ? r.copyWith(localPath: l.localPath)
+          : r;
+    }
+  }
+
+  final progressMap = <String, ReadingProgress>{...local.progress};
+  for (final entry in remote.progress.entries) {
+    final l = progressMap[entry.key];
+    if (l == null || entry.value.updatedAt > l.updatedAt) {
+      progressMap[entry.key] = entry.value;
+    }
+  }
+
+  final bookmarkMap = <String, Bookmark>{
+    for (final bm in local.bookmarks) bm.id: bm,
+  };
+  for (final r in remote.bookmarks) {
+    final l = bookmarkMap[r.id];
+    if (l == null || r.updatedAt > l.updatedAt) {
+      bookmarkMap[r.id] = r;
+    }
+  }
+
+  final sourceMap = <String, BookSource>{
+    for (final s in local.sources) s.id: s,
+  };
+  for (final r in remote.sources) {
+    final l = sourceMap[r.id];
+    if (l == null || r.updatedAt > l.updatedAt) {
+      sourceMap[r.id] = r;
+    }
+  }
+
+  return SyncSnapshot(
+    schemaVersion: 1,
+    deviceId: deviceId,
+    updatedAt: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    books: bookMap.values.toList(),
+    progress: progressMap,
+    bookmarks: bookmarkMap.values.toList(),
+    sources: sourceMap.values.toList(),
+  );
+}

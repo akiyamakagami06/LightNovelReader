@@ -1,0 +1,153 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:charset/charset.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'package:light_novel_reader/data/cache/cache_manager.dart';
+import 'package:light_novel_reader/data/db/app_database.dart';
+import 'package:light_novel_reader/data/source/book_source_engine.dart';
+import 'package:light_novel_reader/data/source/book_source_rule.dart';
+import 'package:light_novel_reader/data/source/builtin_sources.dart';
+
+void main() {
+  sqfliteFfiInit();
+
+  test('Builtin Wenku8 template seeds cleanly and round-trips JSON', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(db.close);
+
+    await BuiltinBookSources.seedIfEmpty(db);
+    final sources = await db.getBookSources();
+    expect(sources.length, 1);
+    expect(sources.first.id, 'wenku8_web');
+
+    final reparsed = BookSourceRule.fromJsonString(sources.first.ruleJson);
+    expect(reparsed.charset, 'gbk');
+    expect(reparsed.contentSelector, '#content');
+  });
+
+  test('BookSourceEngine runs GBK search, TOC, content, image and cache hit', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    final cacheDir = await Directory.systemTemp.createTemp('lnr_source_test_');
+    addTearDown(() async {
+      await db.close();
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    await BuiltinBookSources.seedIfEmpty(db);
+    final source = (await db.getBookSources()).first;
+    final cacheManager = CacheManager(
+      db: db,
+      cacheRootProvider: () async => cacheDir,
+    );
+
+    var chapterHits = 0;
+    final fakePng = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+
+    final mockClient = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/search.php')) {
+        const html = '''
+        <html><body><div id="content"><table class="grid"><tr><td>
+          <div>
+            <b><a href="/book/1001.htm">败犬女主太多了！</a></b>
+            <img src="/cover/1001.jpg"/>
+            <div><p>作者:雨森焚火</p><p>分类</p><p>青春恋爱轻小说。</p></div>
+          </div>
+        </td></tr></table></div></body></html>''';
+        return http.Response.bytes(
+          gbk.encode(html),
+          200,
+          headers: {'content-type': 'text/html; charset=gbk'},
+        );
+      }
+      if (path == '/book/1001.htm') {
+        const html = '''
+        <html><body><div id="content">
+          <table><tr><td><span><b>败犬女主太多了！</b></span><img src="/cover/1001.jpg"/></td></tr></table>
+          <span style="font-size:14px">简介正文。</span>
+          <a href="/novel/1/1001/index.htm">小说目录</a>
+        </div></body></html>''';
+        return http.Response.bytes(gbk.encode(html), 200);
+      }
+      if (path == '/novel/1/1001/index.htm') {
+        const html = '''
+        <html><body><table class="css">
+          <tr><td class="vcss">第一卷</td></tr>
+          <tr><td><a href="101.htm">序章</a></td><td><a href="102.htm">第一章</a></td></tr>
+        </table></body></html>''';
+        return http.Response.bytes(gbk.encode(html), 200);
+      }
+      if (path == '/novel/1/1001/101.htm') {
+        chapterHits++;
+        const html = '''
+        <html><body><div id="content">
+          <ul id="contentdp">广告水印</ul>
+          <p>夏日微风吹过教室。</p>
+          <div><img src="https://img.example.com/p1.png"/></div>
+          <p>故事开始了。</p>
+        </div></body></html>''';
+        return http.Response.bytes(gbk.encode(html), 200);
+      }
+      if (request.url.toString() == 'https://img.example.com/p1.png') {
+        return http.Response.bytes(fakePng, 200);
+      }
+      return http.Response('Not Found', 404);
+    });
+
+    final engine = BookSourceEngine(
+      db: db,
+      cacheManager: cacheManager,
+      client: mockClient,
+    );
+
+    final results = await engine.search(source, '败犬');
+    expect(results.length, 1);
+    expect(results.first.title, '败犬女主太多了！');
+    expect(results.first.bookUrl, 'https://www.wenku8.net/book/1001.htm');
+
+    final detail = await engine.fetchDetailAndToc(source, results.first);
+    expect(detail.chapters.length, 2);
+    expect(detail.chapters[0].volumeName, '第一卷');
+    expect(detail.chapters[0].title, '序章');
+
+    await db.upsertBook(detail.book);
+    await db.replaceChapters(detail.book.id, detail.chapters);
+
+    // First fetch hits mock network and caches to Caches directory.
+    final text1 = await engine.fetchChapterContent(
+      detail.book,
+      detail.chapters.first,
+    );
+    expect(text1, isNot(contains('广告水印')));
+    expect(text1, contains('夏日微风吹过教室。'));
+    expect(text1, contains('[IMG:https://img.example.com/p1.png]'));
+    expect(chapterHits, 1);
+
+    // Second fetch MUST come from CacheManager without another HTTP call.
+    final text2 = await engine.fetchChapterContent(
+      detail.book,
+      detail.chapters.first,
+    );
+    expect(text2, text1);
+    expect(chapterHits, 1);
+
+    // Illustration fetch also caches inside CacheManager.
+    final img = await engine.fetchIllustrationBytes(
+      'https://img.example.com/p1.png',
+      sourceId: source.id,
+    );
+    expect(img, fakePng);
+    expect(await cacheManager.cachedFileCount(), 2);
+  });
+}
