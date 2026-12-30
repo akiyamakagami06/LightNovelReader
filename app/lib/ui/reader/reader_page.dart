@@ -11,6 +11,9 @@ import '../../data/db/app_database.dart';
 import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
 import '../../data/sync/webdav_sync_service.dart';
+import '../settings/font_settings_page.dart';
+import 'font_manager.dart';
+import 'reader_paginator.dart';
 import 'reader_preferences.dart';
 
 typedef ChapterContentLoader = Future<String> Function(Book book, Chapter chapter);
@@ -39,9 +42,12 @@ class ReaderPage extends StatefulWidget {
 
 class _ReaderPageState extends State<ReaderPage> {
   final ScrollController _scrollController = ScrollController();
+  PageController _pageController = PageController();
 
   List<Chapter> _chapters = const [];
   int _currentIndex = 0;
+  int _currentPage = 0;
+  bool _jumpToLastPageAfterLoad = false;
   String _content = '';
   bool _loading = true;
   bool _showHud = false;
@@ -56,10 +62,12 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _pageController.dispose();
     super.dispose();
   }
 
   Future<void> _initReader() async {
+    await FontManager.ensureAllLocalFontsLoaded();
     final settings = await ReaderSettings.load(widget.db);
     var chapters = await widget.db.getChapters(widget.book.id);
     // If an online book was synced from Wenku8 cloud shelf without chapters yet, fetch TOC on demand.
@@ -132,11 +140,13 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  Future<void> _loadChapter(int index) async {
+  Future<void> _loadChapter(int index, {bool startAtLastPage = false}) async {
     if (index < 0 || index >= _chapters.length) return;
     setState(() {
       _loading = true;
       _currentIndex = index;
+      _currentPage = 0;
+      _jumpToLastPageAfterLoad = startAtLastPage;
     });
 
     final chapter = _chapters[index];
@@ -162,6 +172,8 @@ class _ReaderPageState extends State<ReaderPage> {
     await _saveProgress(index, chapter.title);
 
     if (!mounted) return;
+    _pageController.dispose();
+    _pageController = PageController(initialPage: 0);
     setState(() {
       _content = text;
       _loading = false;
@@ -215,6 +227,47 @@ class _ReaderPageState extends State<ReaderPage> {
     await next.save(widget.db);
   }
 
+  void _turnPage(int delta, int totalPages) {
+    final target = _currentPage + delta;
+    if (target < 0) {
+      if (_currentIndex > 0) {
+        _loadChapter(_currentIndex - 1, startAtLastPage: true);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已经是第一章第一页了')),
+        );
+      }
+      return;
+    }
+    if (target >= totalPages) {
+      if (_currentIndex + 1 < _chapters.length) {
+        _loadChapter(_currentIndex + 1);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已经是最后一章了')),
+        );
+      }
+      return;
+    }
+
+    if (!_pageController.hasClients) return;
+    if (_settings.pageTurnMode == ReaderPageTurnMode.none) {
+      _pageController.jumpToPage(target);
+    } else if (_settings.pageTurnMode == ReaderPageTurnMode.cover) {
+      _pageController.animateToPage(
+        target,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _pageController.animateToPage(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
   File? _resolveIllustrationFile(String token) {
     if (widget.book.localPath.isEmpty) return null;
     final safeKey = sha256.convert(utf8.encode(token)).toString().substring(0, 16);
@@ -240,6 +293,28 @@ class _ReaderPageState extends State<ReaderPage> {
               minScale: 0.8,
               maxScale: 5.0,
               child: Image.file(imageFile),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openIllustrationLightboxBytes(Uint8List bytes) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            title: const Text('插图灯箱'),
+          ),
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 5.0,
+              child: Image.memory(bytes),
             ),
           ),
         ),
@@ -324,103 +399,199 @@ class _ReaderPageState extends State<ReaderPage> {
   Future<void> _openTypographySheet() async {
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('排版与配色', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  const SizedBox(width: 56, child: Text('字号')),
-                  Expanded(
-                    child: Slider(
-                      min: 14,
-                      max: 28,
-                      divisions: 14,
-                      value: _settings.fontSize,
-                      label: _settings.fontSize.toStringAsFixed(0),
-                      onChanged: (v) {
-                        setModalState(() {});
-                        _updateSettings(_settings.copyWith(fontSize: v));
+        builder: (context, setModalState) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('排版、字体与翻页', style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 14),
+                const Text('翻页方式'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final mode in ReaderPageTurnMode.values)
+                      ChoiceChip(
+                        label: Text(mode.label),
+                        selected: _settings.pageTurnMode == mode,
+                        onSelected: (_) {
+                          setModalState(() {});
+                          _updateSettings(_settings.copyWith(pageTurnMode: mode));
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('字体'),
+                    TextButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(context);
+                        await Navigator.of(this.context).push(
+                          MaterialPageRoute<void>(
+                            builder: (context) => FontSettingsPage(db: widget.db),
+                          ),
+                        );
+                        final reloaded = await ReaderSettings.load(widget.db);
+                        if (!mounted) return;
+                        setState(() => _settings = reloaded);
                       },
+                      icon: const Icon(Icons.font_download_outlined, size: 16),
+                      label: const Text('更多 / 导入字体'),
                     ),
-                  ),
-                  SizedBox(
-                    width: 36,
-                    child: Text(_settings.fontSize.toStringAsFixed(0)),
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  const SizedBox(width: 56, child: Text('行距')),
-                  Expanded(
-                    child: Slider(
-                      min: 1.4,
-                      max: 2.2,
-                      divisions: 8,
-                      value: _settings.lineHeight,
-                      label: _settings.lineHeight.toStringAsFixed(1),
-                      onChanged: (v) {
-                        setModalState(() {});
-                        _updateSettings(_settings.copyWith(lineHeight: v));
-                      },
-                    ),
-                  ),
-                  SizedBox(
-                    width: 36,
-                    child: Text(_settings.lineHeight.toStringAsFixed(1)),
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  const SizedBox(width: 56, child: Text('边距')),
-                  Expanded(
-                    child: Slider(
-                      min: 12,
-                      max: 36,
-                      divisions: 6,
-                      value: _settings.horizontalPadding,
-                      label: _settings.horizontalPadding.toStringAsFixed(0),
-                      onChanged: (v) {
-                        setModalState(() {});
-                        _updateSettings(_settings.copyWith(horizontalPadding: v));
-                      },
-                    ),
-                  ),
-                  SizedBox(
-                    width: 36,
-                    child: Text(_settings.horizontalPadding.toStringAsFixed(0)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                children: [
-                  for (final preset in ReaderThemePreset.values)
-                    ChoiceChip(
-                      label: Text(preset.label),
-                      selected: _settings.theme == preset,
-                      onSelected: (_) {
-                        setModalState(() {});
-                        _updateSettings(_settings.copyWith(theme: preset));
-                      },
-                    ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final f in FontManager.builtinFonts.take(3))
+                      ChoiceChip(
+                        label: Text(
+                          f.label.replaceAll('（已内置）', ''),
+                          style: TextStyle(fontFamily: f.flutterFamily),
+                        ),
+                        selected: _settings.fontFamilyId == f.id,
+                        onSelected: (_) {
+                          setModalState(() {});
+                          _updateSettings(_settings.copyWith(fontFamilyId: f.id));
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                _sliderRow(
+                  label: '字号',
+                  min: 14,
+                  max: 28,
+                  divisions: 14,
+                  value: _settings.fontSize,
+                  display: _settings.fontSize.toStringAsFixed(0),
+                  onChanged: (v) {
+                    setModalState(() {});
+                    _updateSettings(_settings.copyWith(fontSize: v));
+                  },
+                ),
+                _sliderRow(
+                  label: '行距',
+                  min: 1.4,
+                  max: 2.2,
+                  divisions: 8,
+                  value: _settings.lineHeight,
+                  display: _settings.lineHeight.toStringAsFixed(1),
+                  onChanged: (v) {
+                    setModalState(() {});
+                    _updateSettings(_settings.copyWith(lineHeight: v));
+                  },
+                ),
+                _sliderRow(
+                  label: '段距',
+                  min: 4,
+                  max: 28,
+                  divisions: 12,
+                  value: _settings.paragraphSpacing,
+                  display: _settings.paragraphSpacing.toStringAsFixed(0),
+                  onChanged: (v) {
+                    setModalState(() {});
+                    _updateSettings(_settings.copyWith(paragraphSpacing: v));
+                  },
+                ),
+                _sliderRow(
+                  label: '边距',
+                  min: 12,
+                  max: 36,
+                  divisions: 6,
+                  value: _settings.horizontalPadding,
+                  display: _settings.horizontalPadding.toStringAsFixed(0),
+                  onChanged: (v) {
+                    setModalState(() {});
+                    _updateSettings(_settings.copyWith(horizontalPadding: v));
+                  },
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('段落首行缩进两格'),
+                  value: _settings.firstLineIndent,
+                  onChanged: (v) {
+                    setModalState(() {});
+                    _updateSettings(_settings.copyWith(firstLineIndent: v));
+                  },
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in ReaderThemePreset.values)
+                      ChoiceChip(
+                        label: Text(preset.label),
+                        selected: _settings.theme == preset,
+                        onSelected: (_) {
+                          setModalState(() {});
+                          _updateSettings(_settings.copyWith(theme: preset));
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  Widget _sliderRow({
+    required String label,
+    required double min,
+    required double max,
+    required int divisions,
+    required double value,
+    required String display,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Row(
+      children: [
+        SizedBox(width: 48, child: Text(label)),
+        Expanded(
+          child: Slider(
+            min: min,
+            max: max,
+            divisions: divisions,
+            value: value,
+            label: display,
+            onChanged: onChanged,
+          ),
+        ),
+        SizedBox(width: 34, child: Text(display)),
+      ],
+    );
+  }
+
+  TextStyle _bodyStyle(ReaderThemePreset palette) => TextStyle(
+    fontFamily: _settings.resolvedFontFamily,
+    fontSize: _settings.fontSize,
+    height: _settings.lineHeight,
+    color: palette.text,
+  );
+
+  TextStyle _titleStyle(ReaderThemePreset palette) => TextStyle(
+    fontFamily: _settings.resolvedFontFamily,
+    fontSize: _settings.fontSize + 4,
+    fontWeight: FontWeight.w700,
+    color: palette.text,
+    height: 1.35,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -437,70 +608,11 @@ class _ReaderPageState extends State<ReaderPage> {
       body: Stack(
         children: [
           SafeArea(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => setState(() => _showHud = !_showHud),
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : ListView(
-                      controller: _scrollController,
-                      padding: EdgeInsets.fromLTRB(
-                        _settings.horizontalPadding,
-                        28,
-                        _settings.horizontalPadding,
-                        48,
-                      ),
-                      children: [
-                        if (chapter != null) ...[
-                          Text(
-                            chapter.volumeName,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: palette.secondary,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            chapter.title,
-                            style: TextStyle(
-                              fontSize: _settings.fontSize + 4,
-                              fontWeight: FontWeight.w700,
-                              color: palette.text,
-                              height: 1.35,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-                        for (final block in paragraphs)
-                          _buildContentBlock(block, palette),
-                        const SizedBox(height: 36),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            OutlinedButton(
-                              onPressed: _currentIndex > 0
-                                  ? () => _loadChapter(_currentIndex - 1)
-                                  : null,
-                              child: const Text('上一章'),
-                            ),
-                            Text(
-                              '${_currentIndex + 1} / ${_chapters.length}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: palette.secondary,
-                              ),
-                            ),
-                            FilledButton(
-                              onPressed: _currentIndex + 1 < _chapters.length
-                                  ? () => _loadChapter(_currentIndex + 1)
-                                  : null,
-                              child: const Text('下一章'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-            ),
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _settings.pageTurnMode.isPaged
+                    ? _buildPagedBody(chapter, paragraphs, palette)
+                    : _buildScrollBody(chapter, paragraphs, palette),
           ),
           if (_showHud) _buildTopBar(chapter),
           if (_showHud) _buildBottomBar(),
@@ -509,94 +621,315 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  void _openIllustrationLightboxBytes(Uint8List bytes) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: const Text('插图灯箱'),
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 5.0,
-              child: Image.memory(bytes),
-            ),
-          ),
+  Widget _buildScrollBody(
+    Chapter? chapter,
+    List<String> paragraphs,
+    ReaderThemePreset palette,
+  ) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => setState(() => _showHud = !_showHud),
+      child: ListView(
+        controller: _scrollController,
+        padding: EdgeInsets.fromLTRB(
+          _settings.horizontalPadding,
+          28,
+          _settings.horizontalPadding,
+          48,
         ),
+        children: [
+          if (chapter != null) ...[
+            Text(
+              chapter.volumeName,
+              style: TextStyle(
+                fontFamily: _settings.resolvedFontFamily,
+                fontSize: 12,
+                color: palette.secondary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(chapter.title, style: _titleStyle(palette)),
+            const SizedBox(height: 20),
+          ],
+          for (final block in paragraphs) _buildContentBlock(block, palette),
+          const SizedBox(height: 36),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              OutlinedButton(
+                onPressed: _currentIndex > 0
+                    ? () => _loadChapter(_currentIndex - 1)
+                    : null,
+                child: const Text('上一章'),
+              ),
+              Text(
+                '${_currentIndex + 1} / ${_chapters.length}',
+                style: TextStyle(fontSize: 12, color: palette.secondary),
+              ),
+              FilledButton(
+                onPressed: _currentIndex + 1 < _chapters.length
+                    ? () => _loadChapter(_currentIndex + 1)
+                    : null,
+                child: const Text('下一章'),
+              ),
+            ],
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _buildPagedBody(
+    Chapter? chapter,
+    List<String> paragraphs,
+    ReaderThemePreset palette,
+  ) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final contentWidth =
+            (constraints.maxWidth - _settings.horizontalPadding * 2).clamp(
+              100.0,
+              2000.0,
+            );
+        const topPad = 18.0;
+        const footerHeight = 32.0;
+        const bottomPad = 12.0;
+        final contentHeight =
+            (constraints.maxHeight - topPad - footerHeight - bottomPad).clamp(
+              120.0,
+              4000.0,
+            );
+
+        final pages = ReaderPaginator.paginate(
+          volumeName: chapter?.volumeName ?? '',
+          chapterTitle: chapter?.title ?? '',
+          paragraphs: paragraphs,
+          bodyStyle: _bodyStyle(palette),
+          titleStyle: _titleStyle(palette),
+          paragraphSpacing: _settings.paragraphSpacing,
+          firstLineIndent: _settings.firstLineIndent,
+          maxWidth: contentWidth,
+          maxHeight: contentHeight,
+        );
+
+        if (_jumpToLastPageAfterLoad) {
+          _jumpToLastPageAfterLoad = false;
+          final lastIdx = (pages.length - 1).clamp(0, pages.length - 1);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _pageController.hasClients) {
+              _pageController.jumpToPage(lastIdx);
+              setState(() => _currentPage = lastIdx);
+            }
+          });
+        } else if (_currentPage >= pages.length) {
+          final clamped = pages.length - 1;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _pageController.hasClients) {
+              _pageController.jumpToPage(clamped);
+              setState(() => _currentPage = clamped);
+            }
+          });
+        }
+
+        final safePage = _currentPage.clamp(0, pages.length - 1);
+
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTapUp: (details) {
+            final dx = details.localPosition.dx;
+            final w = constraints.maxWidth;
+            if (_showHud) {
+              setState(() => _showHud = false);
+              return;
+            }
+            if (_settings.tapToTurnPage) {
+              if (dx < w * 0.30) {
+                _turnPage(-1, pages.length);
+                return;
+              }
+              if (dx > w * 0.70) {
+                _turnPage(1, pages.length);
+                return;
+              }
+            }
+            setState(() => _showHud = !_showHud);
+          },
+          child: Column(
+            children: [
+              Expanded(
+                child: NotificationListener<OverscrollNotification>(
+                  onNotification: (notification) {
+                    if (notification.overscroll > 28 &&
+                        safePage == pages.length - 1 &&
+                        _currentIndex + 1 < _chapters.length) {
+                      _loadChapter(_currentIndex + 1);
+                    } else if (notification.overscroll < -28 &&
+                        safePage == 0 &&
+                        _currentIndex > 0) {
+                      _loadChapter(_currentIndex - 1, startAtLastPage: true);
+                    }
+                    return false;
+                  },
+                  child: PageView.builder(
+                    controller: _pageController,
+                    physics: _settings.pageTurnMode == ReaderPageTurnMode.none
+                        ? const NeverScrollableScrollPhysics()
+                        : const ClampingScrollPhysics(),
+                    itemCount: pages.length,
+                    onPageChanged: (idx) => setState(() => _currentPage = idx),
+                    itemBuilder: (context, pageIndex) {
+                      final slice = pages[pageIndex];
+                      return Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          _settings.horizontalPadding,
+                          topPad,
+                          _settings.horizontalPadding,
+                          bottomPad,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final block in slice.blocks)
+                              _buildPagedBlock(block, palette),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: footerHeight,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: _settings.horizontalPadding,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          chapter?.title ?? widget.book.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: _settings.resolvedFontFamily,
+                            fontSize: 11,
+                            color: palette.secondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '第 ${safePage + 1}/${pages.length} 页 · 章 ${_currentIndex + 1}/${_chapters.length}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: palette.secondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPagedBlock(ReaderPageBlock block, ReaderThemePreset palette) {
+    if (block.isHeader) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (block.volumeName.isNotEmpty) ...[
+              Text(
+                block.volumeName,
+                style: TextStyle(
+                  fontFamily: _settings.resolvedFontFamily,
+                  fontSize: 12,
+                  color: palette.secondary,
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
+            Text(block.chapterTitle, style: _titleStyle(palette)),
+          ],
+        ),
+      );
+    }
+    if (block.isImage) {
+      return Expanded(
+        child: Center(child: _buildIllustrationWidget(block.text, palette)),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(bottom: _settings.paragraphSpacing),
+      child: Text(block.text, style: _bodyStyle(palette)),
+    );
+  }
+
+  Widget _buildIllustrationWidget(String token, ReaderThemePreset palette) {
+    if ((token.startsWith('http://') || token.startsWith('https://')) &&
+        widget.sourceEngine != null) {
+      return FutureBuilder<Uint8List?>(
+        future: widget.sourceEngine!.fetchIllustrationBytes(
+          token,
+          sourceId: widget.book.sourceId,
+        ),
+        builder: (context, snapshot) {
+          final bytes = snapshot.data;
+          if (bytes == null) {
+            return Text(
+              snapshot.connectionState == ConnectionState.waiting
+                  ? '[插图加载中…]'
+                  : '[插图加载失败]',
+              style: TextStyle(fontSize: 12, color: palette.secondary),
+            );
+          }
+          return GestureDetector(
+            onTap: () => _openIllustrationLightboxBytes(bytes),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          );
+        },
+      );
+    }
+    final file = _resolveIllustrationFile(token);
+    if (file != null) {
+      return GestureDetector(
+        onTap: () => _openIllustrationLightbox(file),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.file(file, fit: BoxFit.contain),
+        ),
+      );
+    }
+    return Text(
+      '[插图未缓存：$token]',
+      style: TextStyle(fontSize: 12, color: palette.secondary),
     );
   }
 
   Widget _buildContentBlock(String block, ReaderThemePreset palette) {
     final imgMatch = RegExp(r'^\[IMG:(.+)\]$').firstMatch(block);
     if (imgMatch != null) {
-      final token = imgMatch.group(1)!;
-      if ((token.startsWith('http://') || token.startsWith('https://')) &&
-          widget.sourceEngine != null) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: FutureBuilder<Uint8List?>(
-            future: widget.sourceEngine!.fetchIllustrationBytes(
-              token,
-              sourceId: widget.book.sourceId,
-            ),
-            builder: (context, snapshot) {
-              final bytes = snapshot.data;
-              if (bytes == null) {
-                return Text(
-                  snapshot.connectionState == ConnectionState.waiting
-                      ? '[插图加载中…]'
-                      : '[插图加载失败]',
-                  style: TextStyle(fontSize: 12, color: palette.secondary),
-                );
-              }
-              return GestureDetector(
-                onTap: () => _openIllustrationLightboxBytes(bytes),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.memory(bytes, fit: BoxFit.contain),
-                ),
-              );
-            },
-          ),
-        );
-      }
-      final file = _resolveIllustrationFile(token);
-      if (file != null) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: GestureDetector(
-            onTap: () => _openIllustrationLightbox(file),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.file(file, fit: BoxFit.contain),
-            ),
-          ),
-        );
-      }
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(
-          '[插图未缓存：$token]',
-          style: TextStyle(fontSize: 12, color: palette.secondary),
-        ),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: _buildIllustrationWidget(imgMatch.group(1)!, palette),
       );
     }
 
+    final formatted = (_settings.firstLineIndent && !block.startsWith('　'))
+        ? '　　$block'
+        : block;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Text(
-        block,
-        style: TextStyle(
-          fontSize: _settings.fontSize,
-          height: _settings.lineHeight,
-          color: palette.text,
-        ),
-      ),
+      padding: EdgeInsets.only(bottom: _settings.paragraphSpacing),
+      child: Text(formatted, style: _bodyStyle(palette)),
     );
   }
 

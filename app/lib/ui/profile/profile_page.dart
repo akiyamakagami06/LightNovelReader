@@ -8,8 +8,9 @@ import '../account/account_center_page.dart';
 import '../settings/settings_page.dart';
 import '../sources/sources_page.dart';
 
-/// "我的" tab: clean personal archive hub housing Account Center, Book Sources, and Settings.
-class ProfilePage extends StatelessWidget {
+/// "我的" tab: clean personal archive hub housing Account Center, Book Sources,
+/// categorized Settings, and About info.
+class ProfilePage extends StatefulWidget {
   const ProfilePage({
     super.key,
     required this.db,
@@ -26,39 +27,102 @@ class ProfilePage extends StatelessWidget {
   final VoidCallback? onDataChanged;
 
   @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  bool _wenkuLoggedIn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLoginStatus();
+  }
+
+  Future<void> _checkLoginStatus() async {
+    final logged = await widget.sourceEngine.hasCookie('wenku8_web');
+    if (!mounted) return;
+    setState(() => _wenkuLoggedIn = logged);
+  }
+
+  void _showAboutDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('关于轻小说阅读器'),
+        content: const Text(
+          '版本：1.0.0\n\n'
+          '一款支持轻小说文库、自定义书源与本地 TXT/EPUB 的跨平台个人阅读器。\n\n'
+          '界面与功能灵感致谢：\n'
+          '• mikufoxxx / Wenku8_Flutter\n'
+          '• MewX / light-novel-library_Wenku8_Android\n\n'
+          '内置开源字体：思源宋体、霞鹜文楷。',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          '我的',
-          style: TextStyle(fontWeight: FontWeight.w700),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '我的',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              'PERSONAL ARCHIVE',
+              style: TextStyle(
+                fontSize: 10,
+                letterSpacing: 1.4,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ],
         ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
         children: [
           Card(
             child: ListTile(
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 18,
-                vertical: 10,
+                vertical: 12,
               ),
-              leading: const Icon(Icons.account_box_outlined, size: 30),
-              title: const Text(
-                '书源账号中心',
-                style: TextStyle(fontWeight: FontWeight.w700),
+              leading: const Icon(Icons.account_box_outlined, size: 32),
+              title: Text(
+                _wenkuLoggedIn ? '轻小说文库账号（已登录）' : '书源账号中心',
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              subtitle: const Text('多书源账号切换、每日签到、查看积分与云书架同步'),
+              subtitle: Text(
+                _wenkuLoggedIn
+                    ? '点此查看积分、每日签到、同步云书架或切换其他书源账号'
+                    : '登录轻小说文库 / 轻之文库账号，开启签到与云书架同步',
+              ),
               trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (context) => AccountCenterPage(
-                    db: db,
-                    engine: sourceEngine,
-                    onShelfChanged: onDataChanged,
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (context) => AccountCenterPage(
+                      db: widget.db,
+                      engine: widget.sourceEngine,
+                      onShelfChanged: widget.onDataChanged,
+                    ),
                   ),
-                ),
-              ),
+                );
+                await _checkLoginStatus();
+              },
             ),
           ),
           const SizedBox(height: 12),
@@ -77,7 +141,7 @@ class ProfilePage extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (context) => SourcesPage(db: db),
+                  builder: (context) => SourcesPage(db: widget.db),
                 ),
               ),
             ),
@@ -89,23 +153,40 @@ class ProfilePage extends StatelessWidget {
                 horizontal: 18,
                 vertical: 8,
               ),
-              leading: const Icon(Icons.tune_rounded, size: 26),
+              leading: const Icon(Icons.settings_outlined, size: 26),
               title: const Text(
                 '设置',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
-              subtitle: const Text('云收藏同步开关、缓存空间上限治理与 WebDAV 双端同步'),
+              subtitle: const Text('使用方式、阅读与外观、数据与存储'),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (context) => SettingsPage(
-                    db: db,
-                    cacheManager: cacheManager,
-                    syncManager: syncManager,
-                    onDataSynced: onDataChanged,
+                    db: widget.db,
+                    cacheManager: widget.cacheManager,
+                    syncManager: widget.syncManager,
+                    onDataSynced: widget.onDataChanged,
                   ),
                 ),
               ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 8,
+              ),
+              leading: const Icon(Icons.info_outline_rounded, size: 26),
+              title: const Text(
+                '关于',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: const Text('版本 1.0.0 · 开源参考与内置字体说明'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _showAboutDialog,
             ),
           ),
         ],

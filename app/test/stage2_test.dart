@@ -11,6 +11,7 @@ import 'package:light_novel_reader/data/db/app_database.dart';
 import 'package:light_novel_reader/data/local/local_book_importer.dart';
 import 'package:light_novel_reader/data/models.dart';
 import 'package:light_novel_reader/ui/reader/reader_page.dart';
+import 'package:light_novel_reader/ui/reader/reader_paginator.dart';
 import 'package:light_novel_reader/ui/reader/reader_preferences.dart';
 
 void main() {
@@ -69,16 +70,48 @@ void main() {
     const custom = ReaderSettings(
       fontSize: 22,
       lineHeight: 2.0,
+      paragraphSpacing: 16,
       horizontalPadding: 28,
       theme: ReaderThemePreset.darkInk,
+      fontFamilyId: 'LXGWWenKai',
+      pageTurnMode: ReaderPageTurnMode.slide,
+      firstLineIndent: false,
+      tapToTurnPage: false,
     );
     await custom.save(db);
 
     final loaded = await ReaderSettings.load(db);
     expect(loaded.fontSize, 22);
     expect(loaded.lineHeight, 2.0);
+    expect(loaded.paragraphSpacing, 16);
     expect(loaded.horizontalPadding, 28);
     expect(loaded.theme, ReaderThemePreset.darkInk);
+    expect(loaded.fontFamilyId, 'LXGWWenKai');
+    expect(loaded.pageTurnMode, ReaderPageTurnMode.slide);
+    expect(loaded.firstLineIndent, isFalse);
+    expect(loaded.tapToTurnPage, isFalse);
+  });
+
+  testWidgets('ReaderPaginator splits long chapter into multiple viewport pages', (
+    WidgetTester tester,
+  ) async {
+    final longParagraphs = List<String>.generate(
+      24,
+      (i) => '这是第 ${i + 1} 段轻小说测试正文，用来验证左右翻页模式下能够按照屏幕高度自动分页并且不丢字。',
+    );
+    final pages = ReaderPaginator.paginate(
+      volumeName: '第一卷',
+      chapterTitle: '第一章 分页测试',
+      paragraphs: longParagraphs,
+      bodyStyle: const TextStyle(fontSize: 18, height: 1.75),
+      titleStyle: const TextStyle(fontSize: 22, height: 1.35),
+      paragraphSpacing: 12,
+      firstLineIndent: true,
+      maxWidth: 320,
+      maxHeight: 420,
+    );
+    expect(pages.length, greaterThan(2));
+    expect(pages.first.blocks.first.isHeader, isTrue);
   });
 
   testWidgets('ReaderPage loads chapters, navigates next and saves progress', (
@@ -121,7 +154,7 @@ void main() {
     }
 
     expect(find.text('第一章 开端'), findsOneWidget);
-    expect(find.text('第一章正文内容。'), findsOneWidget);
+    expect(find.textContaining('第一章正文内容。'), findsOneWidget);
 
     await tester.tap(find.text('下一章'));
     for (var i = 0; i < 20; i++) {
@@ -131,7 +164,7 @@ void main() {
     }
 
     expect(find.text('第二章 旅途'), findsOneWidget);
-    expect(find.text('第二章正文内容。'), findsOneWidget);
+    expect(find.textContaining('第二章正文内容。'), findsOneWidget);
 
     ReadingProgress? saved;
     await tester.runAsync(() async {

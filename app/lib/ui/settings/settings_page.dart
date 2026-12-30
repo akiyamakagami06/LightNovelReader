@@ -1,11 +1,16 @@
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/cache/cache_manager.dart';
 import '../../data/db/app_database.dart';
 import '../../data/sync/webdav_sync_service.dart';
+import '../reader/font_manager.dart';
+import '../reader/reader_preferences.dart';
+import 'font_settings_page.dart';
 
-class SettingsPage extends StatefulWidget {
+/// Clean categorized Settings hub (inspired by Wenku8_Flutter's Preferences layout).
+class SettingsPage extends StatelessWidget {
   const SettingsPage({
     super.key,
     required this.cacheManager,
@@ -20,10 +25,489 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onDataSynced;
 
   @override
-  State<SettingsPage> createState() => _SettingsPageState();
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        centerTitle: true,
+        title: Column(
+          children: [
+            const Text(
+              '设置',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            Text(
+              'SYSTEM / PREFERENCES',
+              style: TextStyle(
+                fontSize: 10,
+                letterSpacing: 1.4,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+        children: [
+          if (db != null) ...[
+            _CategoryCard(
+              icon: Icons.grid_view_rounded,
+              title: '使用方式',
+              subtitle: '云端收藏联动、下拉同步与点屏翻页习惯',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => _UsageSettingsPage(db: db!),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _CategoryCard(
+              icon: Icons.text_fields_rounded,
+              title: '阅读与外观',
+              subtitle: '字体选择与导入、翻页方式、排版间距与主题配色',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => _ReadingAppearanceSettingsPage(db: db!),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          _CategoryCard(
+            icon: Icons.folder_copy_outlined,
+            title: '数据与存储',
+            subtitle: '缓存上限清理（防止占用过大）与 WebDAV 双端云同步',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (context) => _StorageSyncSettingsPage(
+                  cacheManager: cacheManager,
+                  syncManager: syncManager,
+                  onDataSynced: onDataSynced,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _CategoryCard extends StatelessWidget {
+  const _CategoryCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        leading: Icon(icon, size: 26),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Text(subtitle),
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _UsageSettingsPage extends StatefulWidget {
+  const _UsageSettingsPage({required this.db});
+
+  final AppDatabase db;
+
+  @override
+  State<_UsageSettingsPage> createState() => _UsageSettingsPageState();
+}
+
+class _UsageSettingsPageState extends State<_UsageSettingsPage> {
+  bool _autoAddOnCloudFav = true;
+  bool _autoSyncCloudOnRefresh = true;
+  bool _tapToTurnPage = true;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final autoAddRaw = await widget.db.getSetting('shelf.autoAddOnCloudFav');
+    final autoRefreshRaw = await widget.db.getSetting(
+      'shelf.autoSyncCloudOnRefresh',
+    );
+    final reader = await ReaderSettings.load(widget.db);
+    if (!mounted) return;
+    setState(() {
+      _autoAddOnCloudFav = autoAddRaw == null || autoAddRaw == 'true';
+      _autoSyncCloudOnRefresh =
+          autoRefreshRaw == null || autoRefreshRaw == 'true';
+      _tapToTurnPage = reader.tapToTurnPage;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('使用方式')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+              children: [
+                Card(
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        title: const Text('云端收藏时自动加入本地书架'),
+                        subtitle: const Text('在详情页点「云端收藏」时同步收入本机书架'),
+                        value: _autoAddOnCloudFav,
+                        onChanged: (v) async {
+                          setState(() => _autoAddOnCloudFav = v);
+                          await widget.db.setSetting(
+                            'shelf.autoAddOnCloudFav',
+                            v ? 'true' : 'false',
+                          );
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('下拉书架时自动同步文库云书架'),
+                        subtitle: const Text('下拉刷新书架时顺手拉取官网新增收藏'),
+                        value: _autoSyncCloudOnRefresh,
+                        onChanged: (v) async {
+                          setState(() => _autoSyncCloudOnRefresh = v);
+                          await widget.db.setSetting(
+                            'shelf.autoSyncCloudOnRefresh',
+                            v ? 'true' : 'false',
+                          );
+                        },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('翻页模式下允许点击屏幕左右翻页'),
+                        subtitle: const Text('点右侧下一页、点左侧上一页、点中间呼出菜单'),
+                        value: _tapToTurnPage,
+                        onChanged: (v) async {
+                          setState(() => _tapToTurnPage = v);
+                          await widget.db.setSetting(
+                            'reader.tapToTurnPage',
+                            v ? 'true' : 'false',
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _ReadingAppearanceSettingsPage extends StatefulWidget {
+  const _ReadingAppearanceSettingsPage({required this.db});
+
+  final AppDatabase db;
+
+  @override
+  State<_ReadingAppearanceSettingsPage> createState() =>
+      _ReadingAppearanceSettingsPageState();
+}
+
+class _ReadingAppearanceSettingsPageState
+    extends State<_ReadingAppearanceSettingsPage> {
+  ReaderSettings _settings = const ReaderSettings();
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    await FontManager.ensureAllLocalFontsLoaded();
+    final s = await ReaderSettings.load(widget.db);
+    if (!mounted) return;
+    setState(() {
+      _settings = s;
+      _loading = false;
+    });
+  }
+
+  Future<void> _update(ReaderSettings next) async {
+    setState(() => _settings = next);
+    await next.save(widget.db);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _settings.theme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('阅读与外观')),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+              children: [
+                // Live reading preview
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: _settings.horizontalPadding,
+                    vertical: 18,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.background,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${_settings.firstLineIndent ? '　　' : ''}风穿过旧校舍的走廊，带来淡淡的纸张清香。',
+                        style: TextStyle(
+                          fontFamily: _settings.resolvedFontFamily,
+                          fontSize: _settings.fontSize,
+                          height: _settings.lineHeight,
+                          color: palette.text,
+                        ),
+                      ),
+                      SizedBox(height: _settings.paragraphSpacing),
+                      Text(
+                        '${_settings.firstLineIndent ? '　　' : ''}「这里就是故事开始的地方呢。」她轻声说道。',
+                        style: TextStyle(
+                          fontFamily: _settings.resolvedFontFamily,
+                          fontSize: _settings.fontSize,
+                          height: _settings.lineHeight,
+                          color: palette.text,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.font_download_outlined),
+                    title: const Text(
+                      '字体设置（内置思源宋体 / 霞鹜文楷）',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      '当前：${FontManager.labelForFontId(_settings.fontFamilyId)} · 支持下载和导入 .ttf/.otf',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (context) => FontSettingsPage(db: widget.db),
+                        ),
+                      );
+                      await _load();
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '翻页方式',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final mode in ReaderPageTurnMode.values)
+                              ChoiceChip(
+                                label: Text(mode.label),
+                                selected: _settings.pageTurnMode == mode,
+                                onSelected: (_) => _update(
+                                  _settings.copyWith(pageTurnMode: mode),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _settings.pageTurnMode.desc,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '纸张主题配色',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final preset in ReaderThemePreset.values)
+                              ChoiceChip(
+                                label: Text(preset.label),
+                                selected: _settings.theme == preset,
+                                onSelected: (_) =>
+                                    _update(_settings.copyWith(theme: preset)),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '字号与排版间距',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        _sliderRow(
+                          label: '字号',
+                          value: _settings.fontSize,
+                          min: 14,
+                          max: 28,
+                          divisions: 14,
+                          valueText: _settings.fontSize.toStringAsFixed(0),
+                          onChanged: (v) =>
+                              _update(_settings.copyWith(fontSize: v)),
+                        ),
+                        _sliderRow(
+                          label: '行距',
+                          value: _settings.lineHeight,
+                          min: 1.4,
+                          max: 2.2,
+                          divisions: 8,
+                          valueText: _settings.lineHeight.toStringAsFixed(1),
+                          onChanged: (v) =>
+                              _update(_settings.copyWith(lineHeight: v)),
+                        ),
+                        _sliderRow(
+                          label: '段距',
+                          value: _settings.paragraphSpacing,
+                          min: 4,
+                          max: 28,
+                          divisions: 12,
+                          valueText: _settings.paragraphSpacing.toStringAsFixed(0),
+                          onChanged: (v) =>
+                              _update(_settings.copyWith(paragraphSpacing: v)),
+                        ),
+                        _sliderRow(
+                          label: '边距',
+                          value: _settings.horizontalPadding,
+                          min: 12,
+                          max: 36,
+                          divisions: 6,
+                          valueText: _settings.horizontalPadding.toStringAsFixed(0),
+                          onChanged: (v) =>
+                              _update(_settings.copyWith(horizontalPadding: v)),
+                        ),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('段落首行缩进两格'),
+                          value: _settings.firstLineIndent,
+                          onChanged: (v) =>
+                              _update(_settings.copyWith(firstLineIndent: v)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _sliderRow({
+    required String label,
+    required double value,
+    required double min,
+    required double max,
+    required int divisions,
+    required String valueText,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Row(
+      children: [
+        SizedBox(width: 48, child: Text(label)),
+        Expanded(
+          child: Slider(
+            min: min,
+            max: max,
+            divisions: divisions,
+            value: value,
+            label: valueText,
+            onChanged: onChanged,
+          ),
+        ),
+        SizedBox(width: 34, child: Text(valueText)),
+      ],
+    );
+  }
+}
+
+class _StorageSyncSettingsPage extends StatefulWidget {
+  const _StorageSyncSettingsPage({
+    required this.cacheManager,
+    required this.syncManager,
+    this.onDataSynced,
+  });
+
+  final CacheManager cacheManager;
+  final SyncManager syncManager;
+  final VoidCallback? onDataSynced;
+
+  @override
+  State<_StorageSyncSettingsPage> createState() =>
+      _StorageSyncSettingsPageState();
+}
+
+class _StorageSyncSettingsPageState extends State<_StorageSyncSettingsPage> {
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _userController = TextEditingController();
   final TextEditingController _passController = TextEditingController();
@@ -37,9 +521,6 @@ class _SettingsPageState extends State<SettingsPage> {
   int _lastSyncAt = 0;
   bool _syncBusy = false;
   String? _syncStatus;
-
-  bool _autoAddOnCloudFav = true;
-  bool _autoSyncCloudOnRefresh = true;
 
   @override
   void initState() {
@@ -60,10 +541,6 @@ class _SettingsPageState extends State<SettingsPage> {
     final max = await widget.cacheManager.getMaxBytes();
     final count = await widget.cacheManager.cachedFileCount();
     final syncCfg = await widget.syncManager.loadConfig();
-    final autoAddRaw = await widget.db?.getSetting('shelf.autoAddOnCloudFav');
-    final autoRefreshRaw = await widget.db?.getSetting(
-      'shelf.autoSyncCloudOnRefresh',
-    );
     if (!mounted) return;
     setState(() {
       _usedBytes = used;
@@ -71,9 +548,6 @@ class _SettingsPageState extends State<SettingsPage> {
       _fileCount = count;
       _syncEnabled = syncCfg.enabled;
       _lastSyncAt = syncCfg.lastSyncAt;
-      _autoAddOnCloudFav = autoAddRaw == null || autoAddRaw == 'true';
-      _autoSyncCloudOnRefresh =
-          autoRefreshRaw == null || autoRefreshRaw == 'true';
       _urlController.text = syncCfg.baseUrl;
       _userController.text = syncCfg.username;
       _passController.text = syncCfg.password;
@@ -146,7 +620,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('清空在线缓存'),
-        content: const Text('只清理可重新下载的在线章节和插图缓存，不会删除书架、进度、书签和本地导入书籍。'),
+        content: const Text('只清理可重新下载的在线章节和插图缓存，不会删除书架、进度、书签、字体和本地导入书籍。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -182,46 +656,12 @@ class _SettingsPageState extends State<SettingsPage> {
     final currentMb = (_maxBytes / (1024 * 1024)).round();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
+      appBar: AppBar(title: const Text('数据与存储')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
               children: [
-                if (widget.db != null) ...[
-                  Card(
-                    child: Column(
-                      children: [
-                        SwitchListTile(
-                          title: const Text('云端收藏时自动加入本地书架'),
-                          subtitle: const Text('在详情页点「云端收藏」时同步收入本机书架'),
-                          value: _autoAddOnCloudFav,
-                          onChanged: (v) async {
-                            setState(() => _autoAddOnCloudFav = v);
-                            await widget.db!.setSetting(
-                              'shelf.autoAddOnCloudFav',
-                              v ? 'true' : 'false',
-                            );
-                          },
-                        ),
-                        const Divider(height: 1),
-                        SwitchListTile(
-                          title: const Text('下拉书架时同步文库云书架'),
-                          subtitle: const Text('下拉刷新书架时顺手拉取官网新增收藏'),
-                          value: _autoSyncCloudOnRefresh,
-                          onChanged: (v) async {
-                            setState(() => _autoSyncCloudOnRefresh = v);
-                            await widget.db!.setSetting(
-                              'shelf.autoSyncCloudOnRefresh',
-                              v ? 'true' : 'false',
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                ],
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -335,7 +775,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           controller: _urlController,
                           decoration: const InputDecoration(
                             labelText: 'WebDAV 目录地址',
-                            hintText: 'https://dav.jianguoyun.com/dav/LightNovelReader',
+                            hintText:
+                                'https://dav.jianguoyun.com/dav/LightNovelReader',
                             border: OutlineInputBorder(),
                             isDense: true,
                           ),
