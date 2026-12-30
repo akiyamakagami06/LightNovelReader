@@ -6,6 +6,7 @@ import '../../data/source/book_source_engine.dart';
 import '../../data/source/book_source_rule.dart';
 import '../reader/reader_page.dart';
 import '../widgets/book_cover_image.dart';
+import 'web_action_page.dart';
 import 'web_login_page.dart';
 
 class DiscoverPage extends StatefulWidget {
@@ -197,6 +198,24 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
   }
 
+  IconData _iconForAction(String iconKey) => switch (iconKey) {
+    'checkin' => Icons.event_available_rounded,
+    'review' => Icons.forum_outlined,
+    'vote' => Icons.thumb_up_alt_outlined,
+    'shelf' => Icons.bookmarks_outlined,
+    'report' => Icons.flag_outlined,
+    _ => Icons.open_in_browser_rounded,
+  };
+
+  Future<void> _openWebAction(String title, String url) async {
+    if (url.trim().isEmpty) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => WebActionPage(title: title, url: url),
+      ),
+    );
+  }
+
   Future<void> _handleAccountAction() async {
     final source = _selected;
     if (source == null) return;
@@ -204,6 +223,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
       await _openBrowserVerify();
       return;
     }
+    BookSourceRule? rule;
+    try {
+      rule = BookSourceRule.fromJsonString(source.ruleJson);
+    } catch (_) {}
+
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -211,12 +235,22 @@ class _DiscoverPageState extends State<DiscoverPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ListTile(
-              leading: const Icon(Icons.cloud_download_outlined),
-              title: const Text('同步文库云书架到本软件'),
-              subtitle: const Text('把你在轻小说文库官网收藏的书全部拉进书架'),
-              onTap: () => Navigator.pop(context, 'sync_shelf'),
-            ),
+            if (rule != null && rule.shelfUrl.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.cloud_download_outlined),
+                title: Text('同步 ${source.name} 云书架'),
+                subtitle: const Text('把官网收藏的书全部拉进本软件书架'),
+                onTap: () => Navigator.pop(context, 'sync_shelf'),
+              ),
+            if (rule != null)
+              for (var i = 0; i < rule.accountActions.length; i++)
+                ListTile(
+                  leading: Icon(_iconForAction(rule.accountActions[i].icon)),
+                  title: Text(rule.accountActions[i].label),
+                  subtitle: Text('${source.name} 专属功能（共享本地登录态）'),
+                  onTap: () => Navigator.pop(context, 'action:$i'),
+                ),
+            const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.public_rounded),
               title: const Text('重新打开内置网页验证 / 登录'),
@@ -238,7 +272,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
         widget.onShelfChanged?.call();
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已同步文库云书架：共 $count 本书')),
+          SnackBar(content: Text('已同步云书架：共 $count 本书')),
         );
       } catch (e) {
         if (!mounted) return;
@@ -249,6 +283,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
             ),
           ),
         );
+      }
+    } else if (action != null && action.startsWith('action:') && rule != null) {
+      final idx = int.tryParse(action.substring('action:'.length));
+      if (idx != null && idx >= 0 && idx < rule.accountActions.length) {
+        final item = rule.accountActions[idx];
+        await _openWebAction('${source.name} · ${item.label}', item.url);
       }
     } else if (action == 'reverify') {
       await _openBrowserVerify();
@@ -261,8 +301,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
   Future<void> _openBookDetail(RemoteBookSummary summary) async {
     final source = _selected;
     if (source == null) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final searchAuthor = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
         builder: (context) => _RemoteBookDetailPage(
           db: widget.db,
           engine: widget.engine,
@@ -272,6 +312,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
         ),
       ),
     );
+    if (searchAuthor != null && searchAuthor.trim().isNotEmpty) {
+      _queryController.text = searchAuthor.trim();
+      await _runSearch();
+    }
   }
 
   @override
@@ -636,6 +680,51 @@ class _RemoteBookDetailPageState extends State<_RemoteBookDetailPage> {
     );
   }
 
+  List<Widget> _buildSourceBookActions(BuildContext context) {
+    List<SourceAction> actions = const [];
+    try {
+      actions = BookSourceRule.fromJsonString(widget.source.ruleJson).bookActions;
+    } catch (_) {}
+    if (actions.isEmpty) return const [];
+
+    IconData iconFor(String key) => switch (key) {
+      'review' => Icons.forum_outlined,
+      'vote' => Icons.thumb_up_alt_outlined,
+      'shelf' => Icons.bookmark_add_outlined,
+      'report' => Icons.flag_outlined,
+      _ => Icons.open_in_browser_rounded,
+    };
+
+    return [
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final act in actions)
+            ActionChip(
+              avatar: Icon(iconFor(act.icon), size: 16),
+              label: Text(act.label),
+              onPressed: () {
+                final targetUrl = act.resolveUrl(
+                  bookUrl: widget.summary.bookUrl,
+                );
+                if (targetUrl.isEmpty) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (context) => WebActionPage(
+                      title: '${widget.summary.title} · ${act.label}',
+                      url: targetUrl,
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -681,8 +770,39 @@ class _RemoteBookDetailPageState extends State<_RemoteBookDetailPage> {
                             ),
                           ),
                           if (_detail!.book.author.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(_detail!.book.author),
+                            const SizedBox(height: 6),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
+                                final clean = _detail!.book.author
+                                    .replaceFirst(RegExp(r'^作者[:：]\s*'), '')
+                                    .trim();
+                                if (clean.isNotEmpty) {
+                                  Navigator.of(context).pop(clean);
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      _detail!.book.author,
+                                      style: TextStyle(
+                                        color: Theme.of(context).colorScheme.primary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      Icons.search_rounded,
+                                      size: 14,
+                                      color: Theme.of(context).colorScheme.primary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ],
                           if (_detail!.book.intro.isNotEmpty) ...[
                             const SizedBox(height: 8),
@@ -711,6 +831,7 @@ class _RemoteBookDetailPageState extends State<_RemoteBookDetailPage> {
                               ),
                             ],
                           ),
+                          ..._buildSourceBookActions(context),
                         ],
                       ),
                     ),

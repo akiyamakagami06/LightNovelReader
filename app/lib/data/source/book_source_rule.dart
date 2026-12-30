@@ -1,5 +1,42 @@
 import 'dart:convert';
 
+class SourceAction {
+  const SourceAction({
+    required this.label,
+    required this.url,
+    this.icon = 'web',
+  });
+
+  final String label;
+  final String url;
+  final String icon;
+
+  Map<String, Object?> toJson() => {
+    'label': label,
+    'url': url,
+    if (icon.isNotEmpty) 'icon': icon,
+  };
+
+  factory SourceAction.fromJson(Map<String, dynamic> map) => SourceAction(
+    label: (map['label'] as String?)?.trim() ?? '',
+    url: (map['url'] as String?)?.trim() ?? '',
+    icon: (map['icon'] as String?)?.trim() ?? 'web',
+  );
+
+  /// Resolves `{{bookId}}` and `{{bookUrl}}` placeholders for a specific book.
+  String resolveUrl({String bookUrl = ''}) {
+    var result = url;
+    if (bookUrl.isNotEmpty) {
+      result = result.replaceAll('{{bookUrl}}', bookUrl);
+      final idMatch = RegExp(r'(\d+)(?:\.html?|$)').firstMatch(bookUrl);
+      if (idMatch != null) {
+        result = result.replaceAll('{{bookId}}', idMatch.group(1)!);
+      }
+    }
+    return result;
+  }
+}
+
 /// Human-readable JSON rule format for custom & built-in book sources.
 /// Selector syntax supports `cssSelector` (text), `cssSelector@attrName` (attribute),
 /// and `cssSelector[index]@attrName`.
@@ -12,6 +49,8 @@ class BookSourceRule {
     this.headers = const {},
     this.loginUrl = '',
     this.shelfUrl = '',
+    this.accountActions = const [],
+    this.bookActions = const [],
     this.discoverFeeds = const {},
     this.discoverList = '',
     required this.searchUrl,
@@ -44,6 +83,8 @@ class BookSourceRule {
   final Map<String, String> headers;
   final String loginUrl;
   final String shelfUrl;
+  final List<SourceAction> accountActions;
+  final List<SourceAction> bookActions;
   final Map<String, String> discoverFeeds;
   final String discoverList;
   final String searchUrl;
@@ -76,6 +117,10 @@ class BookSourceRule {
     if (headers.isNotEmpty) 'headers': headers,
     if (loginUrl.isNotEmpty) 'loginUrl': loginUrl,
     if (shelfUrl.isNotEmpty) 'shelfUrl': shelfUrl,
+    if (accountActions.isNotEmpty)
+      'accountActions': [for (final a in accountActions) a.toJson()],
+    if (bookActions.isNotEmpty)
+      'bookActions': [for (final a in bookActions) a.toJson()],
     if (discoverFeeds.isNotEmpty) 'discoverFeeds': discoverFeeds,
     if (discoverList.isNotEmpty) 'discoverList': discoverList,
     'searchUrl': searchUrl,
@@ -130,6 +175,15 @@ class BookSourceRule {
       }
     }
 
+    List<SourceAction> parseActions(Object? raw) {
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map<String, dynamic>)
+            SourceAction.fromJson(item),
+      ].where((a) => a.label.isNotEmpty && a.url.isNotEmpty).toList();
+    }
+
     final rawFeeds = map['discoverFeeds'];
     final discoverFeeds = <String, String>{};
     if (rawFeeds is Map) {
@@ -155,6 +209,8 @@ class BookSourceRule {
       headers: headers,
       loginUrl: opt('loginUrl'),
       shelfUrl: opt('shelfUrl'),
+      accountActions: parseActions(map['accountActions']),
+      bookActions: parseActions(map['bookActions']),
       discoverFeeds: discoverFeeds,
       discoverList: opt('discoverList'),
       searchUrl: req('searchUrl'),

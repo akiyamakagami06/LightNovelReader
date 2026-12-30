@@ -16,7 +16,7 @@ import 'package:light_novel_reader/data/source/builtin_sources.dart';
 void main() {
   sqfliteFfiInit();
 
-  test('Builtin Wenku8 template seeds cleanly and round-trips JSON', () async {
+  test('Builtin Wenku8 and Linovel templates seed cleanly and round-trip actions', () async {
     final db = await AppDatabase.openAt(
       inMemoryDatabasePath,
       factory: databaseFactoryFfi,
@@ -25,12 +25,20 @@ void main() {
 
     await BuiltinBookSources.seedIfEmpty(db);
     final sources = await db.getBookSources();
-    expect(sources.length, 1);
-    expect(sources.first.id, 'wenku8_web');
+    expect(sources.length, 2);
+    expect(sources.map((s) => s.id), containsAll(['wenku8_web', 'linovel_web']));
 
-    final reparsed = BookSourceRule.fromJsonString(sources.first.ruleJson);
+    final wenku = sources.firstWhere((s) => s.id == 'wenku8_web');
+    final reparsed = BookSourceRule.fromJsonString(wenku.ruleJson);
     expect(reparsed.charset, 'gbk');
-    expect(reparsed.contentSelector, '#content');
+    expect(reparsed.accountActions, isNotEmpty);
+    expect(reparsed.bookActions.length, 4);
+    expect(
+      reparsed.bookActions.first.resolveUrl(
+        bookUrl: 'https://www.wenku8.net/book/3835.htm',
+      ),
+      'https://www.wenku8.net/modules/article/reviews.php?aid=3835',
+    );
   });
 
   test('BookSourceEngine runs GBK search, TOC, content, image and cache hit', () async {
@@ -45,7 +53,7 @@ void main() {
     });
 
     await BuiltinBookSources.seedIfEmpty(db);
-    final source = (await db.getBookSources()).first;
+    final source = (await db.getBookSources()).firstWhere((s) => s.id == 'wenku8_web');
     final cacheManager = CacheManager(
       db: db,
       cacheRootProvider: () async => cacheDir,
@@ -163,7 +171,7 @@ void main() {
     });
 
     await BuiltinBookSources.seedIfEmpty(db);
-    final source = (await db.getBookSources()).first;
+    final source = (await db.getBookSources()).firstWhere((s) => s.id == 'wenku8_web');
     final cacheManager = CacheManager(
       db: db,
       cacheRootProvider: () async => cacheDir,
@@ -231,7 +239,7 @@ void main() {
     });
 
     await BuiltinBookSources.seedIfEmpty(db);
-    final source = (await db.getBookSources()).first;
+    final source = (await db.getBookSources()).firstWhere((s) => s.id == 'wenku8_web');
     final cacheManager = CacheManager(
       db: db,
       cacheRootProvider: () async => cacheDir,
@@ -284,7 +292,7 @@ void main() {
     });
 
     await BuiltinBookSources.seedIfEmpty(db);
-    final source = (await db.getBookSources()).first;
+    final source = (await db.getBookSources()).firstWhere((s) => s.id == 'wenku8_web');
     final cacheManager = CacheManager(
       db: db,
       cacheRootProvider: () async => cacheDir,
@@ -340,7 +348,7 @@ void main() {
     });
 
     await BuiltinBookSources.seedIfEmpty(db);
-    final source = (await db.getBookSources()).first;
+    final source = (await db.getBookSources()).firstWhere((s) => s.id == 'wenku8_web');
     final cacheManager = CacheManager(
       db: db,
       cacheRootProvider: () async => cacheDir,

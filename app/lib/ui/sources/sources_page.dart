@@ -108,13 +108,13 @@ class _SourcesPageState extends State<SourcesPage> {
   }
 
   Future<void> _restoreBuiltin() async {
-    await widget.db.upsertBookSource(
-      BuiltinBookSources.toBookSource(BuiltinBookSources.wenku8WebTemplate),
-    );
+    for (final rule in BuiltinBookSources.allDefaults) {
+      await widget.db.upsertBookSource(BuiltinBookSources.toBookSource(rule));
+    }
     await _reload();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已恢复轻小说文库公开网页模板')),
+      const SnackBar(content: Text('已恢复内置书源（轻小说文库、轻之文库）')),
     );
   }
 
