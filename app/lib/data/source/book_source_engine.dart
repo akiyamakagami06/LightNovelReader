@@ -57,6 +57,7 @@ class BookSourceEngine {
 
   String _cookieKey(String sourceId) => 'source.cookie.$sourceId';
   String _uaKey(String sourceId) => 'source.ua.$sourceId';
+  String _loggedInKey(String sourceId) => 'source.loggedIn.$sourceId';
 
   Future<String> getCookie(String sourceId) async =>
       (await db.getSetting(_cookieKey(sourceId))) ?? '';
@@ -68,8 +69,13 @@ class BookSourceEngine {
     String sourceId,
     String cookie, {
     String? userAgent,
+    bool markLoggedIn = true,
   }) async {
-    await db.setSetting(_cookieKey(sourceId), cookie.trim());
+    final trimmed = cookie.trim();
+    await db.setSetting(_cookieKey(sourceId), trimmed);
+    if (markLoggedIn || trimmed.isNotEmpty) {
+      await db.setSetting(_loggedInKey(sourceId), 'true');
+    }
     if (userAgent != null && userAgent.trim().isNotEmpty) {
       await db.setSetting(_uaKey(sourceId), userAgent.trim());
     }
@@ -78,10 +84,15 @@ class BookSourceEngine {
   Future<void> clearCookie(String sourceId) async {
     await db.setSetting(_cookieKey(sourceId), '');
     await db.setSetting(_uaKey(sourceId), '');
+    await db.setSetting(_loggedInKey(sourceId), '');
+    _preferBrowserSources.remove(sourceId);
   }
 
-  Future<bool> hasCookie(String sourceId) async =>
-      (await getCookie(sourceId)).isNotEmpty;
+  Future<bool> hasCookie(String sourceId) async {
+    final flag = await db.getSetting(_loggedInKey(sourceId));
+    if (flag == 'true') return true;
+    return (await getCookie(sourceId)).isNotEmpty;
+  }
 
   /// Logs in via standard web form (e.g. Wenku8 `login.php?do=submit`)
   /// and persists returned session cookies for subsequent discover/search/read calls.
@@ -556,10 +567,14 @@ class BookSourceEngine {
     required String charsetName,
     bool allowFallback = true,
   }) async {
-    if (allowFallback &&
+    final useBrowserDirect = allowFallback &&
         method == 'GET' &&
         browserHtmlFallback != null &&
-        _preferBrowserSources.contains(sourceId)) {
+        (_preferBrowserSources.contains(sourceId) ||
+            ((await db.getSetting(_loggedInKey(sourceId))) == 'true' &&
+                (await getCookie(sourceId)).isEmpty));
+
+    if (useBrowserDirect) {
       final direct = await browserHtmlFallback!(uri);
       if (direct != null && direct.html.isNotEmpty) {
         final resolvedUri = Uri.tryParse(direct.url) ?? uri;

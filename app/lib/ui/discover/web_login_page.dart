@@ -44,6 +44,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
           onPageFinished: (url) async {
             if (!mounted) return;
             setState(() => _currentUrl = url);
+            await _presetLongCookieIfLoginPage(url);
             await _checkAutoLoginSuccess(url);
           },
         ),
@@ -78,6 +79,22 @@ class _WebLoginPageState extends State<WebLoginPage> {
     } catch (_) {}
 
     return WebLoginResult(cookie: cookie, userAgent: ua);
+  }
+
+  /// On Wenku8's login page, default the Cookie lifetime dropdown to the
+  /// longest option ("保存一年") so sessions survive app restarts.
+  Future<void> _presetLongCookieIfLoginPage(String url) async {
+    if (!url.toLowerCase().contains('login.php')) return;
+    try {
+      await _controller.runJavaScript('''
+        (function() {
+          var sel = document.querySelector('select[name="usecookie"]');
+          if (sel && sel.options && sel.options.length > 0) {
+            sel.selectedIndex = sel.options.length - 1;
+          }
+        })();
+      ''');
+    } catch (_) {}
   }
 
   Future<void> _checkAutoLoginSuccess(String url) async {

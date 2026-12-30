@@ -141,4 +141,30 @@ void main() {
     expect(reviews.first.title, '非常精彩的战国轻小说');
     expect(reviews.first.author, '读者甲');
   });
+
+  test('BookSourceEngine preserves HttpOnly WebView login flag across restarts', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    final cacheDir = await Directory.systemTemp.createTemp('lnr_httponly_');
+    addTearDown(() async {
+      await db.close();
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    final cacheManager = CacheManager(
+      db: db,
+      cacheRootProvider: () async => cacheDir,
+    );
+    final engine = BookSourceEngine(db: db, cacheManager: cacheManager);
+
+    expect(await engine.hasCookie('wenku8_web'), isFalse);
+    // Simulate HttpOnly-only login where document.cookie returns empty string.
+    await engine.saveCookie('wenku8_web', '', userAgent: 'MobileChrome');
+    expect(await engine.hasCookie('wenku8_web'), isTrue);
+
+    await engine.clearCookie('wenku8_web');
+    expect(await engine.hasCookie('wenku8_web'), isFalse);
+  });
 }
