@@ -7,7 +7,9 @@ import '../../data/source/book_source_rule.dart';
 import '../../data/sync/webdav_sync_service.dart';
 import '../account/account_center_page.dart';
 import '../bookshelf/book_detail_page.dart';
+import '../theme/app_theme.dart';
 import '../widgets/book_cover_image.dart';
+import '../widgets/editorial_widgets.dart';
 import 'web_login_page.dart';
 
 class DiscoverPage extends StatefulWidget {
@@ -241,13 +243,189 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tokens = AppThemeTokens.of(context);
+
+    Widget body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_sources.length > 1)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final src in _sources)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8, bottom: 8),
+                          child: ChoiceChip(
+                            label: Text(src.name),
+                            selected: _selected?.id == src.id,
+                            onSelected: (_) => _selectSource(src),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _queryController,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _runSearch(),
+                      decoration: InputDecoration(
+                        hintText: '搜索轻小说书名或作者…',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        filled: true,
+                        fillColor: tokens.cardSurface,
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide(
+                            color: tokens.cardBorderColor,
+                          ),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide(
+                            color: tokens.cardBorderColor,
+                          ),
+                        ),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _loading || _selected == null ? null : _runSearch,
+                    child: const Text('搜索'),
+                  ),
+                ],
+              ),
+              if (_feeds.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final feedName in _feeds.keys)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(feedName),
+                            selected:
+                                !_isSearchMode && _selectedFeedName == feedName,
+                            onSelected: (_) => _loadFeed(feedName, page: 1),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: _loading && _results.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null && _results.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.cloud_off_rounded,
+                              size: 42,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(_error!, textAlign: TextAlign.center),
+                            const SizedBox(height: 16),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: _openBrowserVerify,
+                                  icon: const Icon(
+                                    Icons.public_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('内置浏览器验证 / 登录'),
+                                ),
+                                OutlinedButton(
+                                  onPressed: () {
+                                    if (_selectedFeedName != null) {
+                                      _loadFeed(_selectedFeedName!, page: 1);
+                                    }
+                                  },
+                                  child: const Text('重试'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 112),
+                      itemCount: _results.length +
+                          (!_isSearchMode && _results.isNotEmpty ? 1 : 0),
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        if (index == _results.length) {
+                          return Center(
+                            child: TextButton(
+                              onPressed: _loading || _selectedFeedName == null
+                                  ? null
+                                  : () => _loadFeed(
+                                        _selectedFeedName!,
+                                        page: _page + 1,
+                                      ),
+                              child: Text(_loading ? '加载中…' : '加载下一页'),
+                            ),
+                          );
+                        }
+                        final item = _results[index];
+                        return _DiscoverBookCard(
+                          item: item,
+                          rankIndex: _isSearchMode ? null : index + 1,
+                          engine: widget.engine,
+                          onTap: () => _openBookDetail(item),
+                        );
+                      },
+                    ),
+        ),
+      ],
+    );
+
+    if (tokens.visualStyle != AppVisualStyle.minimal) {
+      body = EditorialGridBackground(child: body);
+    }
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          '发现',
-          style: TextStyle(fontWeight: FontWeight.w700),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '发现',
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              '01 / DISCOVER & RANKING',
+              style: TextStyle(
+                fontSize: 10,
+                letterSpacing: 1.4,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
         ),
         actions: [
           if (_selected != null)
@@ -274,156 +452,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_sources.length > 1)
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final src in _sources)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8, bottom: 8),
-                            child: ChoiceChip(
-                              label: Text(src.name),
-                              selected: _selected?.id == src.id,
-                              onSelected: (_) => _selectSource(src),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _queryController,
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => _runSearch(),
-                        decoration: InputDecoration(
-                          hintText: '搜索轻小说书名或作者…',
-                          prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                          filled: true,
-                          fillColor: isDark
-                              ? scheme.surfaceContainerLow
-                              : const Color(0xFFFFFDFA),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: BorderSide(
-                              color: scheme.outlineVariant,
-                            ),
-                          ),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _loading || _selected == null ? null : _runSearch,
-                      child: const Text('搜索'),
-                    ),
-                  ],
-                ),
-                if (_feeds.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final feedName in _feeds.keys)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(feedName),
-                              selected:
-                                  !_isSearchMode && _selectedFeedName == feedName,
-                              onSelected: (_) => _loadFeed(feedName, page: 1),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          Expanded(
-            child: _loading && _results.isEmpty
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null && _results.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(28),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.cloud_off_rounded,
-                                size: 42,
-                                color: scheme.primary,
-                              ),
-                              const SizedBox(height: 12),
-                              Text(_error!, textAlign: TextAlign.center),
-                              const SizedBox(height: 16),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 8,
-                                alignment: WrapAlignment.center,
-                                children: [
-                                  FilledButton.icon(
-                                    onPressed: _openBrowserVerify,
-                                    icon: const Icon(Icons.public_rounded, size: 18),
-                                    label: const Text('内置浏览器验证 / 登录'),
-                                  ),
-                                  OutlinedButton(
-                                    onPressed: () {
-                                      if (_selectedFeedName != null) {
-                                        _loadFeed(_selectedFeedName!, page: 1);
-                                      }
-                                    },
-                                    child: const Text('重试'),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-                        itemCount:
-                            _results.length + (!_isSearchMode && _results.isNotEmpty ? 1 : 0),
-                        separatorBuilder: (_, _) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          if (index == _results.length) {
-                            return Center(
-                              child: TextButton(
-                                onPressed: _loading || _selectedFeedName == null
-                                    ? null
-                                    : () => _loadFeed(
-                                          _selectedFeedName!,
-                                          page: _page + 1,
-                                        ),
-                                child: Text(_loading ? '加载中…' : '加载下一页'),
-                              ),
-                            );
-                          }
-                          final item = _results[index];
-                          return _DiscoverBookCard(
-                            item: item,
-                            engine: widget.engine,
-                            onTap: () => _openBookDetail(item),
-                          );
-                        },
-                      ),
-          ),
-        ],
-      ),
+      body: body,
     );
   }
 }
@@ -433,59 +462,86 @@ class _DiscoverBookCard extends StatelessWidget {
     required this.item,
     required this.engine,
     required this.onTap,
+    this.rankIndex,
   });
 
   final RemoteBookSummary item;
   final BookSourceEngine engine;
   final VoidCallback onTap;
+  final int? rankIndex;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tokens = AppThemeTokens.of(context);
 
     return InkWell(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(tokens.cardRadius),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: isDark ? scheme.surfaceContainerLow : const Color(0xFFFFFDFA),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isDark
-                ? scheme.outlineVariant.withValues(alpha: 0.4)
-                : const Color(0xFFE8E1D3),
-          ),
+          color: tokens.cardSurface,
+          borderRadius: BorderRadius.circular(tokens.cardRadius),
+          border: tokens.showCardBorder
+              ? Border.all(color: tokens.cardBorderColor)
+              : null,
+          boxShadow: [
+            BoxShadow(
+              color: tokens.cardShadowColor,
+              blurRadius: tokens.cardShadowBlur * 0.6,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: 64,
-              height: 90,
-              child: BookCoverImage(
+              width: 62,
+              height: 88,
+              child: GalleryBookCover(
                 coverUrl: item.coverUrl,
                 title: item.title,
                 author: item.author,
                 sourceId: item.sourceId,
                 compact: true,
-                borderRadius: 10,
+                showJacketFrame: false,
                 sourceEngine: engine,
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    item.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                  Row(
+                    children: [
+                      if (rankIndex != null) ...[
+                        Text(
+                          rankIndex.toString().padLeft(2, '0'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                            color: rankIndex! <= 3
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: Text(
+                          item.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   if (item.author.isNotEmpty) ...[
                     const SizedBox(height: 4),
@@ -493,16 +549,22 @@ class _DiscoverBookCard extends StatelessWidget {
                       item.author,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: scheme.primary),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
+                      ),
                     ),
                   ],
                   if (item.intro.isNotEmpty) ...[
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     Text(
                       item.intro,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        height: 1.4,
+                      ),
                     ),
                   ],
                 ],

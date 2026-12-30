@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/source/book_source_engine.dart';
+import '../theme/app_theme.dart';
 
 /// Unified cover image widget that loads local covers from disk and remote covers
 /// through [BookSourceEngine] (bringing Cookie/User-Agent/Referer + retry + Caches).
@@ -16,7 +17,7 @@ class BookCoverImage extends StatefulWidget {
     this.sourceId,
     this.isLocal = false,
     this.compact = false,
-    this.borderRadius = 12,
+    this.borderRadius = 8,
     this.sourceEngine,
   });
 
@@ -109,57 +110,260 @@ class _BookCoverImageState extends State<BookCoverImage> {
     );
   }
 
+  /// Refined editorial bunko/monograph placeholder instead of flat pastel blocks.
   Widget _fallback(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final paperBg = isDark ? const Color(0xFF232220) : const Color(0xFFF9F7F2);
+    final frameColor = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : Colors.black.withValues(alpha: 0.12);
+    final inkColor = isDark ? const Color(0xFFEAE5DC) : const Color(0xFF23201C);
+
     return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.primaryContainer.withValues(alpha: 0.78),
-            scheme.surfaceContainerHighest,
-          ],
+      color: paperBg,
+      padding: EdgeInsets.all(widget.compact ? 4 : 8),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: frameColor, width: 0.8),
         ),
-      ),
-      padding: EdgeInsets.all(widget.compact ? 5 : 10),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!widget.compact)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: scheme.surface.withValues(alpha: 0.85),
-                borderRadius: BorderRadius.circular(5),
+        padding: EdgeInsets.all(widget.compact ? 4 : 8),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (!widget.compact)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    widget.isLocal ? 'LOCAL' : 'ARCHIVE',
+                    style: TextStyle(
+                      fontSize: 7.5,
+                      letterSpacing: 1.3,
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  Container(
+                    width: 5,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: cs.primary.withValues(alpha: 0.75),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
               ),
-              child: Text(
-                widget.isLocal ? '本地' : '在线',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.primary,
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  widget.title,
+                  maxLines: widget.compact ? 2 : 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: widget.compact ? 8.5 : 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: inkColor,
+                    height: 1.35,
+                  ),
                 ),
               ),
             ),
-          Text(
-            widget.title,
-            maxLines: widget.compact ? 2 : 4,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: widget.compact ? 9 : 12,
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurface,
-              height: 1.3,
+            if (!widget.compact)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(height: 0.6, color: frameColor),
+                  const SizedBox(height: 4),
+                  Text(
+                    widget.author.isNotEmpty ? widget.author : 'LIGHT NOVEL',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 8.5,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Museum-grade archival book jacket frame inspired by Wenku8_Flutter:
+/// crisp white/charcoal paper jacket, optional `NO.001` & catalog code,
+/// thin hairline framing around the cover art, and realistic soft shadow.
+class GalleryBookCover extends StatelessWidget {
+  const GalleryBookCover({
+    super.key,
+    required this.coverUrl,
+    required this.title,
+    this.author = '',
+    this.sourceId,
+    this.isLocal = false,
+    this.indexNumber,
+    this.catalogCode,
+    this.compact = false,
+    this.showJacketFrame = true,
+    this.sourceEngine,
+  });
+
+  final String coverUrl;
+  final String title;
+  final String author;
+  final String? sourceId;
+  final bool isLocal;
+  final int? indexNumber;
+  final String? catalogCode;
+  final bool compact;
+  final bool showJacketFrame;
+  final BookSourceEngine? sourceEngine;
+
+  static String formatCatalogCode(String bookId, bool isLocal, int index) {
+    final digits = RegExp(r'\d+').firstMatch(bookId)?.group(0);
+    if (isLocal) {
+      return 'LOC-${(index + 1).toString().padLeft(3, '0')}';
+    }
+    if (digits != null && digits.isNotEmpty) {
+      return 'WK-${digits.padLeft(5, '0')}';
+    }
+    return 'LN-${(index + 1).toString().padLeft(4, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = AppThemeTokens.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cs = Theme.of(context).colorScheme;
+
+    final jacketColor = isDark
+        ? const Color(0xFF22211F)
+        : const Color(0xFFFCFBF8);
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.10);
+
+    final innerArt = Stack(
+      fit: StackFit.expand,
+      children: [
+        BookCoverImage(
+          coverUrl: coverUrl,
+          title: title,
+          author: author,
+          sourceId: sourceId,
+          isLocal: isLocal,
+          compact: compact,
+          borderRadius: showJacketFrame ? 3 : 8,
+          sourceEngine: sourceEngine,
+        ),
+        // Subtle tactile spine crease along the left edge
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: compact ? 6 : 9,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    Colors.black.withValues(alpha: 0.16),
+                    Colors.white.withValues(alpha: 0.14),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
             ),
           ),
-          if (!widget.compact && widget.author.isNotEmpty)
-            Text(
-              widget.author,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+        ),
+      ],
+    );
+
+    if (!showJacketFrame || compact) {
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(compact ? 6 : 9),
+          border: Border.all(color: borderColor, width: 0.7),
+          boxShadow: [
+            BoxShadow(
+              color: tokens.coverShadowColor,
+              blurRadius: compact ? 8 : 14,
+              offset: Offset(0, compact ? 3 : 6),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(compact ? 6 : 9),
+          child: innerArt,
+        ),
+      );
+    }
+
+    final noLabel = indexNumber != null
+        ? 'NO.${indexNumber.toString().padLeft(3, '0')}'
+        : null;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: jacketColor,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: borderColor, width: 0.9),
+        boxShadow: [
+          BoxShadow(
+            color: tokens.coverShadowColor,
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(7, 6, 7, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (noLabel != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                noLabel,
+                style: TextStyle(
+                  fontSize: 8.5,
+                  letterSpacing: 0.9,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.78),
+                ),
+              ),
+            ),
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: borderColor.withValues(alpha: 0.7),
+                  width: 0.6,
+                ),
+              ),
+              child: innerArt,
+            ),
+          ),
+          if (catalogCode != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  catalogCode!,
+                  style: TextStyle(
+                    fontSize: 7.5,
+                    letterSpacing: 0.8,
+                    fontWeight: FontWeight.w500,
+                    color: cs.onSurfaceVariant.withValues(alpha: 0.72),
+                  ),
+                ),
+              ),
             ),
         ],
       ),

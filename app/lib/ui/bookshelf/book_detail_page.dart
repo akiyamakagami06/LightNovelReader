@@ -10,7 +10,9 @@ import '../discover/reviews_page.dart';
 import '../discover/web_action_page.dart';
 import '../reader/book_search_page.dart';
 import '../reader/reader_page.dart';
+import '../theme/app_theme.dart';
 import '../widgets/book_cover_image.dart';
+import '../widgets/editorial_widgets.dart';
 import 'volume_cache_sheet.dart';
 
 /// Unified native Book Detail page for BOTH local books (TXT/EPUB)
@@ -357,146 +359,190 @@ class _BookDetailPageState extends State<BookDetailPage> {
                     ),
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              : Builder(
+                  builder: (context) {
+                    final tokens = AppThemeTokens.of(context);
+                    return ListView(
+                      padding: const EdgeInsets.fromLTRB(18, 6, 18, 40),
                       children: [
-                        SizedBox(
-                          width: 104,
-                          height: 148,
-                          child: BookCoverImage(
-                            coverUrl: book.coverUrl,
-                            title: book.title,
-                            author: book.author,
-                            sourceId: book.sourceId,
-                            isLocal: book.isLocal,
-                            borderRadius: 12,
-                            sourceEngine: widget.sourceEngine,
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              tokens.cardRadius,
+                            ),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                tokens.heroGlowStart,
+                                tokens.visualStyle == AppVisualStyle.ambient
+                                    ? tokens.heroGlowMid
+                                    : tokens.cardSurface,
+                              ],
+                            ),
+                            border: tokens.showCardBorder
+                                ? Border.all(color: tokens.cardBorderColor)
+                                : null,
                           ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
+                          child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                book.title,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleLarge
-                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              SizedBox(
+                                width: 108,
+                                height: 156,
+                                child: GalleryBookCover(
+                                  coverUrl: book.coverUrl,
+                                  title: book.title,
+                                  author: book.author,
+                                  sourceId: book.sourceId,
+                                  isLocal: book.isLocal,
+                                  catalogCode:
+                                      GalleryBookCover.formatCatalogCode(
+                                        book.id,
+                                        book.isLocal,
+                                        0,
+                                      ),
+                                  showJacketFrame:
+                                      tokens.visualStyle !=
+                                      AppVisualStyle.minimal,
+                                  sourceEngine: widget.sourceEngine,
+                                ),
                               ),
-                              if (book.author.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(8),
-                                  onTap: widget.remoteSummary != null
-                                      ? () => Navigator.of(context).pop(book.author)
-                                      : null,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          book.author,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: scheme.primary,
-                                            fontWeight: FontWeight.w600,
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      book.title,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w800,
+                                            height: 1.25,
                                           ),
+                                    ),
+                                    if (book.author.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: widget.remoteSummary != null
+                                            ? () => Navigator.of(
+                                                context,
+                                              ).pop(book.author)
+                                            : null,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                book.author,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: scheme.primary,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            if (widget.remoteSummary !=
+                                                null) ...[
+                                              const SizedBox(width: 4),
+                                              Icon(
+                                                Icons.search_rounded,
+                                                size: 14,
+                                                color: scheme.primary,
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                       ),
-                                      if (widget.remoteSummary != null) ...[
-                                        const SizedBox(width: 4),
-                                        Icon(
-                                          Icons.search_rounded,
-                                          size: 14,
-                                          color: scheme.primary,
+                                    ],
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: [
+                                        Chip(
+                                          label: Text(
+                                            book.isLocal
+                                                ? '本地电子书'
+                                                : (_source?.name ??
+                                                    book.sourceId),
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        Chip(
+                                          label: Text(
+                                            '共 ${_chapters.length} 章',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
+                                          visualDensity: VisualDensity.compact,
                                         ),
                                       ],
-                                    ],
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  Chip(
-                                    label: Text(
-                                      book.isLocal
-                                          ? '本地电子书'
-                                          : (_source?.name ?? book.sourceId),
                                     ),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                  Chip(
-                                    label: Text('共 ${_chapters.length} 章'),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ],
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    // Primary actions: shelf + read
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: _inShelf ? null : _addToLocalShelf,
-                              icon: Icon(
-                                _inShelf
-                                    ? Icons.check_rounded
-                                    : Icons.add_rounded,
-                                size: 18,
-                              ),
-                              label: Text(_inShelf ? '已在书架' : '加入书架'),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: _chapters.isEmpty && book.isLocal
-                                    ? null
-                                    : () => _openReader(),
-                                icon: const Icon(
-                                  Icons.menu_book_rounded,
-                                  size: 18,
+                        const SizedBox(height: 14),
+                        // Primary actions: shelf + read
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed:
+                                      _inShelf ? null : _addToLocalShelf,
+                                  icon: Icon(
+                                    _inShelf
+                                        ? Icons.check_rounded
+                                        : Icons.add_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(_inShelf ? '已在书架' : '加入书架'),
                                 ),
-                                label: Text(
-                                  _progress != null ? '继续阅读' : '开始阅读',
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: FilledButton.icon(
+                                    onPressed:
+                                        _chapters.isEmpty && book.isLocal
+                                            ? null
+                                            : () => _openReader(),
+                                    icon: const Icon(
+                                      Icons.menu_book_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      _progress != null ? '继续阅读' : '开始阅读',
+                                    ),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '简介',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
+                        const SizedBox(height: 22),
+                        const EditorialSectionHeader(
+                          index: '01',
+                          englishLabel: 'SYNOPSIS',
+                          title: '内容简介',
+                        ),
+                        const SizedBox(height: 10),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
                               book.intro.trim().isNotEmpty
                                   ? book.intro.trim()
                                   : (book.isLocal
@@ -504,66 +550,73 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                       : (_syncingRemote
                                           ? '正在加载简介…'
                                           : '暂无简介，可点右上角刷新获取。')),
-                              style: const TextStyle(height: 1.6),
+                              style: const TextStyle(height: 1.65),
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    ..._buildSourceActionPills(context, book, aid, bookUrl),
-                    const SizedBox(height: 16),
-                    Text(
-                      '分卷目录（共 ${_chapters.length} 章）',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleSmall
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 8),
-                    if (_chapters.isEmpty)
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text(
-                            _syncingRemote
-                                ? '正在加载分卷目录…'
-                                : '暂无目录，点右上角刷新或直接点击开始阅读。',
                           ),
                         ),
-                      )
-                    else
-                      Card(
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          children: [
-                            for (final volName in volumeOrder)
-                              ExpansionTile(
-                                initiallyExpanded: volName == currentVolume ||
-                                    volumeOrder.length == 1,
-                                title: Text(
-                                  volName,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                subtitle: Text('${byVolume[volName]!.length} 章'),
-                                children: [
-                                  for (final ch in byVolume[volName]!)
-                                    ListTile(
-                                      dense: true,
-                                      selected: ch.chapterIndex == currentIndex &&
-                                          _progress != null,
-                                      title: Text(ch.title),
-                                      onTap: () => _openReader(
-                                        chapterIndex: ch.chapterIndex,
+                        ..._buildSourceActionPills(
+                          context,
+                          book,
+                          aid,
+                          bookUrl,
+                        ),
+                        const SizedBox(height: 24),
+                        EditorialSectionHeader(
+                          index: '02',
+                          englishLabel: 'VOLUMES',
+                          title: '分卷目录（共 ${_chapters.length} 章）',
+                        ),
+                        const SizedBox(height: 10),
+                        if (_chapters.isEmpty)
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Text(
+                                _syncingRemote
+                                    ? '正在加载分卷目录…'
+                                    : '暂无目录，点右上角刷新或直接点击开始阅读。',
+                              ),
+                            ),
+                          )
+                        else
+                          Card(
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(
+                              children: [
+                                for (final volName in volumeOrder)
+                                  ExpansionTile(
+                                    initiallyExpanded:
+                                        volName == currentVolume ||
+                                        volumeOrder.length == 1,
+                                    title: Text(
+                                      volName,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                  ],
+                                    subtitle: Text(
+                                      '${byVolume[volName]!.length} 章',
+                                    ),
+                                    children: [
+                                      for (final ch in byVolume[volName]!)
+                                        ListTile(
+                                          dense: true,
+                                          selected:
+                                              ch.chapterIndex == currentIndex &&
+                                              _progress != null,
+                                          title: Text(ch.title),
+                                          onTap: () => _openReader(
+                                            chapterIndex: ch.chapterIndex,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
     );
   }

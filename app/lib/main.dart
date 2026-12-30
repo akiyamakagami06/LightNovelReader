@@ -9,12 +9,14 @@ import 'data/source/builtin_sources.dart';
 import 'data/sync/webdav_sync_service.dart';
 import 'ui/discover/webview_html_fetcher.dart';
 import 'ui/home_shell.dart';
+import 'ui/theme/app_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Keep decoded image memory bounded on iOS & Android from day one.
   PaintingBinding.instance.imageCache.maximumSizeBytes = 40 * 1024 * 1024;
   final db = await AppDatabase.openDefault();
+  await AppThemeController.load(db);
   await BuiltinBookSources.seedIfEmpty(db);
   final importer = LocalBookImporter(db: db);
   final cacheManager = CacheManager(db: db);
@@ -60,45 +62,28 @@ class LightNovelReaderApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: '轻小说阅读器',
-      debugShowCheckedModeBanner: false,
-      themeMode: ThemeMode.system,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF4D6D6A),
-          surface: const Color(0xFFF6F2E9),
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF6F2E9),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFFF6F2E9),
-          surfaceTintColor: Colors.transparent,
-        ),
-        cardTheme: CardThemeData(
-          color: const Color(0xFFFFFDFA),
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: const BorderSide(color: Color(0xFFE8E1D3)),
+    return ValueListenableBuilder<AppThemeSettings>(
+      valueListenable: AppThemeController.notifier,
+      builder: (context, themeSettings, _) {
+        return MaterialApp(
+          title: '轻小说阅读器',
+          debugShowCheckedModeBanner: false,
+          themeMode: themeSettings.themeMode,
+          theme: AppThemeController.buildTheme(themeSettings, Brightness.light),
+          darkTheme: AppThemeController.buildTheme(
+            themeSettings,
+            Brightness.dark,
           ),
-        ),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF7FA3A1),
-          brightness: Brightness.dark,
-        ),
-      ),
-      home: HomeShell(
-        db: db,
-        importer: importer,
-        cacheManager: cacheManager,
-        sourceEngine: sourceEngine,
-        syncManager: syncManager,
-        webFetcher: webFetcher,
-      ),
+          home: HomeShell(
+            db: db,
+            importer: importer,
+            cacheManager: cacheManager,
+            sourceEngine: sourceEngine,
+            syncManager: syncManager,
+            webFetcher: webFetcher,
+          ),
+        );
+      },
     );
   }
 }

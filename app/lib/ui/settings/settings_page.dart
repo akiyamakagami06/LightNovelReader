@@ -8,8 +8,10 @@ import '../../data/sync/webdav_sync_service.dart';
 import '../reader/chinese_converter.dart';
 import '../reader/font_manager.dart';
 import '../reader/reader_preferences.dart';
+import '../theme/app_theme.dart';
 import 'font_settings_page.dart';
 import 'performance_effects_page.dart';
+import 'theme_appearance_page.dart';
 
 /// Clean categorized Settings hub (inspired by Wenku8_Flutter's Preferences layout).
 class SettingsPage extends StatelessWidget {
@@ -53,6 +55,22 @@ class SettingsPage extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
         children: [
           if (db != null) ...[
+            ValueListenableBuilder<AppThemeSettings>(
+              valueListenable: AppThemeController.notifier,
+              builder: (context, themeCfg, _) {
+                return _CategoryCard(
+                  icon: Icons.palette_outlined,
+                  title: '主题配色与界面风格',
+                  subtitle: '当前：${themeCfg.summaryLabel} · 莫奈配色与三套风格自由切换',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (context) => ThemeAppearancePage(db: db!),
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 12),
             _CategoryCard(
               icon: Icons.grid_view_rounded,
               title: '使用方式',
@@ -322,6 +340,31 @@ class _ReadingAppearanceSettingsPageState
                   ),
                 ),
                 const SizedBox(height: 16),
+                ValueListenableBuilder<AppThemeSettings>(
+                  valueListenable: AppThemeController.notifier,
+                  builder: (context, themeCfg, _) {
+                    return Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.palette_outlined),
+                        title: const Text(
+                          '主题配色与界面风格',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          '当前：${themeCfg.summaryLabel} · 莫奈配色与三套风格',
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (context) =>
+                                ThemeAppearancePage(db: widget.db),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 14),
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.font_download_outlined),

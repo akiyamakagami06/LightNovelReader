@@ -13,6 +13,7 @@ import 'discover/discover_page.dart';
 import 'discover/webview_html_fetcher.dart';
 import 'profile/profile_page.dart';
 import 'settings/haptics_service.dart';
+import 'theme/app_theme.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -70,7 +71,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final tokens = AppThemeTokens.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final pages = [
@@ -145,24 +146,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
             return Container(
               decoration: BoxDecoration(
-                color: (isDark
-                        ? scheme.surfaceContainerHigh
-                        : const Color(0xFFFFFDFA))
-                    .withValues(alpha: fx.glassOpacity),
+                color: tokens.navSurface.withValues(alpha: fx.glassOpacity),
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(
-                  color: isDark
-                      ? scheme.outlineVariant.withValues(alpha: 0.4)
-                      : const Color(0xFFE6DEC9),
+                  color: tokens.navBorderColor.withValues(
+                    alpha: isDark ? 0.55 : 0.9,
+                  ),
                 ),
                 boxShadow: fx.lowPerformanceMode
                     ? const []
                     : [
                         BoxShadow(
-                          color: Colors.black.withValues(
-                            alpha: isDark ? 0.28 : 0.07,
-                          ),
-                          blurRadius: 18,
+                          color: tokens.cardShadowColor,
+                          blurRadius: tokens.cardShadowBlur,
                           offset: const Offset(0, 6),
                         ),
                       ],

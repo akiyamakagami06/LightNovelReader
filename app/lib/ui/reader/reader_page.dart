@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show ImageFilter;
 
 import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ import '../../data/sync/webdav_sync_service.dart';
 import '../bookshelf/volume_cache_sheet.dart';
 import '../settings/font_settings_page.dart';
 import '../settings/haptics_service.dart';
+import '../theme/app_theme.dart';
 import 'book_search_page.dart';
 import 'chinese_converter.dart';
 import 'font_manager.dart';
@@ -1027,85 +1029,109 @@ class _ReaderPageState extends State<ReaderPage> {
     required bool hasIllustrations,
     required List<String> paragraphs,
   }) {
+    final tokens = AppThemeTokens.of(context);
+    final fx = AppHaptics.current;
+    final blur = fx.lowPerformanceMode ? 0.0 : fx.glassBlur;
+    final barContent = SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: '返回书架',
+              icon: const Icon(Icons.chevron_left_rounded, size: 26),
+              onPressed: () => Navigator.pop(context),
+            ),
+            Expanded(
+              child: Text(
+                chapter?.title ?? widget.book.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (hasIllustrations)
+              IconButton(
+                tooltip: '本章插图画集',
+                icon: const Icon(Icons.photo_library_outlined),
+                onPressed: () => _openChapterIllustrationLightbox(
+                  paragraphs: paragraphs,
+                ),
+              ),
+            IconButton(
+              tooltip: '书内搜索',
+              icon: const Icon(Icons.search_rounded),
+              onPressed: _chapters.isEmpty
+                  ? null
+                  : () async {
+                      final targetChapter = await Navigator.of(context).push<int>(
+                        MaterialPageRoute<int>(
+                          builder: (context) => BookSearchPage(
+                            book: widget.book,
+                            chapters: _chapters,
+                            cacheManager: widget.sourceEngine?.cacheManager,
+                          ),
+                        ),
+                      );
+                      if (targetChapter != null && mounted) {
+                        setState(() => _showHud = false);
+                        await _loadChapter(targetChapter);
+                      }
+                    },
+            ),
+            if (!widget.book.isLocal &&
+                widget.sourceEngine != null &&
+                _chapters.isNotEmpty)
+              IconButton(
+                tooltip: '按卷缓存',
+                icon: const Icon(Icons.download_for_offline_outlined),
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  showDragHandle: true,
+                  builder: (context) => SizedBox(
+                    height: MediaQuery.of(context).size.height * 0.68,
+                    child: VolumeCacheSheet(
+                      book: widget.book,
+                      chapters: _chapters,
+                      sourceEngine: widget.sourceEngine!,
+                    ),
+                  ),
+                ),
+              ),
+            IconButton(
+              tooltip: '添加书签',
+              icon: const Icon(Icons.bookmark_add_outlined),
+              onPressed: _addBookmark,
+            ),
+          ],
+        ),
+      ),
+    );
+
     return Positioned(
       top: 0,
       left: 0,
       right: 0,
-      child: Material(
-        elevation: 2,
-        color: Theme.of(context).colorScheme.surface,
-        child: SafeArea(
-          bottom: false,
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: '返回书架',
-                icon: const Icon(Icons.arrow_back_rounded),
-                onPressed: () => Navigator.pop(context),
-              ),
-              Expanded(
-                child: Text(
-                  chapter?.title ?? widget.book.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              ),
-              if (hasIllustrations)
-                IconButton(
-                  tooltip: '本章插图画集',
-                  icon: const Icon(Icons.photo_library_outlined),
-                  onPressed: () => _openChapterIllustrationLightbox(
-                    paragraphs: paragraphs,
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: Material(
+            color: tokens.navSurface.withValues(alpha: fx.glassOpacity),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: tokens.navBorderColor.withValues(alpha: 0.75),
+                    width: 0.8,
                   ),
                 ),
-              IconButton(
-                tooltip: '书内搜索',
-                icon: const Icon(Icons.search_rounded),
-                onPressed: _chapters.isEmpty
-                    ? null
-                    : () async {
-                        final targetChapter = await Navigator.of(context).push<int>(
-                          MaterialPageRoute<int>(
-                            builder: (context) => BookSearchPage(
-                              book: widget.book,
-                              chapters: _chapters,
-                              cacheManager: widget.sourceEngine?.cacheManager,
-                            ),
-                          ),
-                        );
-                        if (targetChapter != null && mounted) {
-                          setState(() => _showHud = false);
-                          await _loadChapter(targetChapter);
-                        }
-                      },
               ),
-              if (!widget.book.isLocal &&
-                  widget.sourceEngine != null &&
-                  _chapters.isNotEmpty)
-                IconButton(
-                  tooltip: '按卷缓存',
-                  icon: const Icon(Icons.download_for_offline_outlined),
-                  onPressed: () => showModalBottomSheet<void>(
-                    context: context,
-                    isScrollControlled: true,
-                    showDragHandle: true,
-                    builder: (context) => SizedBox(
-                      height: MediaQuery.of(context).size.height * 0.68,
-                      child: VolumeCacheSheet(
-                        book: widget.book,
-                        chapters: _chapters,
-                        sourceEngine: widget.sourceEngine!,
-                      ),
-                    ),
-                  ),
-                ),
-              IconButton(
-                tooltip: '添加书签',
-                icon: const Icon(Icons.bookmark_add_outlined),
-                onPressed: _addBookmark,
-              ),
-            ],
+              child: barContent,
+            ),
           ),
         ),
       ),
@@ -1113,39 +1139,68 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   Widget _buildBottomBar() {
+    final tokens = AppThemeTokens.of(context);
+    final fx = AppHaptics.current;
+    final blur = fx.lowPerformanceMode ? 0.0 : fx.glassBlur;
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          TextButton.icon(
+            onPressed: _openTocSheet,
+            icon: const Icon(Icons.list_rounded),
+            label: const Text('目录'),
+          ),
+          TextButton.icon(
+            onPressed: _openTypographySheet,
+            icon: const Icon(Icons.text_fields_rounded),
+            label: const Text('排版'),
+          ),
+          TextButton.icon(
+            onPressed: _currentIndex + 1 < _chapters.length
+                ? () => _loadChapter(_currentIndex + 1)
+                : null,
+            icon: const Icon(Icons.skip_next_rounded),
+            label: const Text('下一章'),
+          ),
+        ],
+      ),
+    );
+
     return Positioned(
       bottom: 0,
       left: 0,
       right: 0,
-      child: Material(
-        elevation: 4,
-        color: Theme.of(context).colorScheme.surface,
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                TextButton.icon(
-                  onPressed: _openTocSheet,
-                  icon: const Icon(Icons.list_rounded),
-                  label: const Text('目录'),
-                ),
-                TextButton.icon(
-                  onPressed: _openTypographySheet,
-                  icon: const Icon(Icons.text_fields_rounded),
-                  label: const Text('排版'),
-                ),
-                TextButton.icon(
-                  onPressed: _currentIndex + 1 < _chapters.length
-                      ? () => _loadChapter(_currentIndex + 1)
-                      : null,
-                  icon: const Icon(Icons.skip_next_rounded),
-                  label: const Text('下一章'),
-                ),
-              ],
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+        child: Container(
+          decoration: BoxDecoration(
+            color: tokens.navSurface.withValues(alpha: fx.glassOpacity),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: tokens.navBorderColor.withValues(alpha: 0.8),
+              width: 0.9,
             ),
+            boxShadow: fx.lowPerformanceMode
+                ? const []
+                : [
+                    BoxShadow(
+                      color: tokens.cardShadowColor,
+                      blurRadius: tokens.cardShadowBlur,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: blur > 0.5
+                ? BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                    child: Material(color: Colors.transparent, child: row),
+                  )
+                : Material(color: Colors.transparent, child: row),
           ),
         ),
       ),
