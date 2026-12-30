@@ -75,6 +75,7 @@ class HapticMotionSettings {
     this.glassBlur = 8.0,
     this.glassOpacity = 0.87,
     this.reduceMotion = false,
+    this.sakuraTapEffect = true,
     this.enabled = true,
     this.strength = HapticStrength.standard,
     this.onButtons = true,
@@ -92,6 +93,7 @@ class HapticMotionSettings {
   final double glassBlur;
   final double glassOpacity;
   final bool reduceMotion;
+  final bool sakuraTapEffect;
   final bool enabled;
   final HapticStrength strength;
   final bool onButtons;
@@ -142,6 +144,7 @@ class HapticMotionSettings {
     double? glassBlur,
     double? glassOpacity,
     bool? reduceMotion,
+    bool? sakuraTapEffect,
     bool? enabled,
     HapticStrength? strength,
     bool? onButtons,
@@ -158,6 +161,7 @@ class HapticMotionSettings {
     glassBlur: glassBlur ?? this.glassBlur,
     glassOpacity: glassOpacity ?? this.glassOpacity,
     reduceMotion: reduceMotion ?? this.reduceMotion,
+    sakuraTapEffect: sakuraTapEffect ?? this.sakuraTapEffect,
     enabled: enabled ?? this.enabled,
     strength: strength ?? this.strength,
     onButtons: onButtons ?? this.onButtons,
@@ -196,6 +200,7 @@ class HapticMotionSettings {
       glassBlur: (blur ?? 8.0).clamp(0.0, 20.0),
       glassOpacity: (opacity ?? 0.87).clamp(0.5, 1.0),
       reduceMotion: await flag('effects.reduceMotion', false),
+      sakuraTapEffect: await flag('effects.sakuraTap', true),
       enabled: await flag('haptics.enabled', true),
       strength: HapticStrength.fromId(await db.getSetting('haptics.strength')),
       onButtons: await flag('haptics.onButtons', true),
@@ -218,6 +223,10 @@ class HapticMotionSettings {
     await db.setSetting('effects.glassBlur', glassBlur.toStringAsFixed(1));
     await db.setSetting('effects.glassOpacity', glassOpacity.toStringAsFixed(2));
     await db.setSetting('effects.reduceMotion', reduceMotion ? 'true' : 'false');
+    await db.setSetting(
+      'effects.sakuraTap',
+      sakuraTapEffect ? 'true' : 'false',
+    );
     await db.setSetting('haptics.enabled', enabled ? 'true' : 'false');
     await db.setSetting('haptics.strength', strength.id);
     await db.setSetting('haptics.onButtons', onButtons ? 'true' : 'false');

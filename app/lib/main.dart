@@ -10,6 +10,7 @@ import 'data/sync/webdav_sync_service.dart';
 import 'ui/discover/webview_html_fetcher.dart';
 import 'ui/home_shell.dart';
 import 'ui/theme/app_theme.dart';
+import 'ui/widgets/sakura_tap_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -74,6 +75,8 @@ class LightNovelReaderApp extends StatelessWidget {
             themeSettings,
             Brightness.dark,
           ),
+          builder: (context, child) =>
+              SakuraTapOverlay(child: child ?? const SizedBox.shrink()),
           home: HomeShell(
             db: db,
             importer: importer,

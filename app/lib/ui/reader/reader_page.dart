@@ -17,6 +17,7 @@ import '../bookshelf/volume_cache_sheet.dart';
 import '../settings/font_settings_page.dart';
 import '../settings/haptics_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/sakura_tap_overlay.dart';
 import 'book_search_page.dart';
 import 'chinese_converter.dart';
 import 'font_manager.dart';
@@ -65,6 +66,7 @@ class _ReaderPageState extends State<ReaderPage> {
   @override
   void initState() {
     super.initState();
+    SakuraTapOverlay.enterReader();
     _initReader();
     _readingMinuteTimer = Timer.periodic(
       const Duration(minutes: 1),
@@ -74,6 +76,7 @@ class _ReaderPageState extends State<ReaderPage> {
 
   @override
   void dispose() {
+    SakuraTapOverlay.exitReader();
     _readingMinuteTimer?.cancel();
     _scrollController.dispose();
     _pageController.dispose();

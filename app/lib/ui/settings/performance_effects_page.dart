@@ -268,15 +268,34 @@ class _PerformanceEffectsPageState extends State<PerformanceEffectsPage> {
                 ),
                 const SizedBox(height: 8),
                 Card(
-                  child: SwitchListTile(
-                    secondary: const Icon(Icons.motion_photos_off_outlined),
-                    title: const Text('减少动态效果'),
-                    subtitle: const Text('关闭翻页与书架切换动画，护眼省电'),
-                    value: _cfg.reduceMotion,
-                    onChanged: (v) {
-                      AppHaptics.button();
-                      _save(_cfg.copyWith(reduceMotion: v));
-                    },
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        secondary: const Icon(Icons.local_florist_outlined),
+                        title: const Text('点击落樱动效'),
+                        subtitle: const Text(
+                          '轻点界面时在指尖飘落樱花花瓣（看书正文时自动静默，不打扰阅读）',
+                        ),
+                        value: _cfg.sakuraTapEffect,
+                        onChanged: _cfg.lowPerformanceMode || _cfg.reduceMotion
+                            ? null
+                            : (v) {
+                                AppHaptics.button();
+                                _save(_cfg.copyWith(sakuraTapEffect: v));
+                              },
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        secondary: const Icon(Icons.motion_photos_off_outlined),
+                        title: const Text('减少动态效果'),
+                        subtitle: const Text('关闭翻页、落樱与书架切换动画，护眼省电'),
+                        value: _cfg.reduceMotion,
+                        onChanged: (v) {
+                          AppHaptics.button();
+                          _save(_cfg.copyWith(reduceMotion: v));
+                        },
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 18),
