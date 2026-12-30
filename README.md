@@ -24,10 +24,13 @@
 
 ## 灵感与参考项目致谢
 
-本项目在产品交互、分层架构与轻小说阅读体验的设计上，参考了以下优秀开源项目的公开文档与设计理念，特此致谢并标明来源：
+本项目在产品交互、分层架构与轻小说阅读体验的设计上，借鉴了以下优秀开源项目的公开文档与设计理念，特此致谢并明确标明来源：
 
-- **[mikufoxxx/Wenku8_Flutter](https://github.com/mikufoxxx/Wenku8_Flutter)**：借鉴了轻小说跨端阅读体验、立体书脊灵感、莫奈主题色思路及移动端资源管理痛点分析。
-- **[MewX/light-novel-library_Wenku8_Android](https://github.com/MewX/light-novel-library_Wenku8_Android)**：借鉴了其 2.0 版本的清晰分层架构（UI / Domain / Local SQLite / Remote）、按当前分卷聚焦的目录交互及插图灯箱设计思路。
+- **[mikufoxxx/Wenku8_Flutter](https://github.com/mikufoxxx/Wenku8_Flutter)**：
+  - **立体书架（立体书脊阵列）** 与 **莫奈主题配色系统** 的核心交互与配色理念均借鉴自该项目；
+  - 同时参考了其轻小说跨端阅读体验及移动端资源管理痛点分析。
+- **[MewX/light-novel-library_Wenku8_Android](https://github.com/MewX/light-novel-library_Wenku8_Android)**：
+  - 借鉴了其 2.0 版本的清晰分层架构（UI / Domain / Local SQLite / Remote）、按当前分卷聚焦的目录交互及插图灯箱设计思路。
 
 ## 开源组件与随包资源说明
 
