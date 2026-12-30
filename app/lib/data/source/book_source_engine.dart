@@ -264,18 +264,79 @@ class BookSourceEngine {
     );
     final detailDoc = html_parser.parse(detailHtml);
 
-    final title = rule.detailTitle.isNotEmpty
+    var title = rule.detailTitle.isNotEmpty
         ? _extractFromDoc(detailDoc, rule.detailTitle)
         : '';
-    final author = rule.detailAuthor.isNotEmpty
+    var author = rule.detailAuthor.isNotEmpty
         ? _extractFromDoc(detailDoc, rule.detailAuthor)
         : '';
-    final rawCover = rule.detailCover.isNotEmpty
+    var rawCover = rule.detailCover.isNotEmpty
         ? _extractFromDoc(detailDoc, rule.detailCover)
         : '';
-    final intro = rule.detailIntro.isNotEmpty
+    var intro = rule.detailIntro.isNotEmpty
         ? _extractFromDoc(detailDoc, rule.detailIntro)
         : '';
+
+    // Wenku8 detail page cleanup: avoid grabbing "[推一下!][举报/报错]" as author
+    // or "最新章节" as intro.
+    if (source.id == 'wenku8_web') {
+      title = title
+          .replaceAll(RegExp(r'\[推一下!\]|\[举报/报错\]'), '')
+          .trim();
+
+      String? cellAuthor;
+      for (final td in detailDoc.querySelectorAll('td')) {
+        final t = td.text.trim();
+        final m = RegExp(r'^小说作者[:：]\s*(.+)$').firstMatch(t);
+        if (m != null) {
+          cellAuthor = m.group(1)!.trim();
+          break;
+        }
+      }
+
+      final pageText = detailDoc.body?.text ?? '';
+      if (cellAuthor != null && cellAuthor.isNotEmpty) {
+        author = cellAuthor;
+      } else {
+        final authorMatch = RegExp(r'小说作者[:：]\s*([^\r\n]+)').firstMatch(pageText);
+        if (authorMatch != null) {
+          author = authorMatch.group(1)!
+              .split(RegExp(r'文章状态|最后更新|全文长度|文库分类'))
+              .first
+              .trim();
+        } else {
+          author = author
+              .replaceAll(RegExp(r'\[推一下!\]|\[举报/报错\]'), '')
+              .trim();
+          if (author == title || author == summary.title) author = '';
+        }
+      }
+
+      final spans = detailDoc.querySelectorAll('#content span[style*="font-size:14px"]');
+      if (spans.length >= 2) {
+        intro = spans.last.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      } else {
+        final introMatch = RegExp(
+          r'内容简介[:：]\s*([\s\S]{10,1200})',
+        ).firstMatch(pageText);
+        if (introMatch != null) {
+          intro = introMatch.group(1)!
+              .split(RegExp(r'小说目录|最新章节|热门书评'))
+              .first
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
+        }
+      }
+
+      if (rawCover.isEmpty) {
+        final aidMatch = RegExp(r'/book/(\d+)\.htm').firstMatch(summary.bookUrl);
+        final aid = aidMatch != null ? int.tryParse(aidMatch.group(1)!) : null;
+        if (aid != null && aid > 0) {
+          rawCover =
+              'https://img.wenku8.com/image/${aid ~/ 1000}/$aid/${aid}s.jpg';
+        }
+      }
+    }
 
     var tocDoc = detailDoc;
     var tocBase = detailBase;

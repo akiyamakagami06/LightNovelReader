@@ -33,6 +33,8 @@ class BookshelfPage extends StatefulWidget {
 
 class _BookshelfPageState extends State<BookshelfPage> {
   List<ShelfBookItem> _items = const [];
+  Map<String, String> _sourceNames = const {};
+  String _sourceFilter = 'all';
   bool _loading = true;
   bool _importing = false;
   bool _syncingCloudShelf = false;
@@ -46,11 +48,38 @@ class _BookshelfPageState extends State<BookshelfPage> {
 
   Future<void> _reload() async {
     final items = await widget.db.getShelfItems();
+    final sources = await widget.db.getBookSources();
+    final names = <String, String>{
+      'local': '本地',
+      for (final s in sources) s.id: s.name,
+    };
     if (!mounted) return;
     setState(() {
       _items = items;
+      _sourceNames = names;
+      if (_sourceFilter != 'all' &&
+          !items.any((i) => i.book.sourceId == _sourceFilter)) {
+        _sourceFilter = 'all';
+      }
       _loading = false;
     });
+  }
+
+  Future<void> _handlePullRefresh() async {
+    final autoRefresh = await widget.db.getSetting('shelf.autoSyncCloudOnRefresh');
+    final shouldSyncCloud = autoRefresh == null || autoRefresh == 'true';
+    if (shouldSyncCloud && widget.sourceEngine != null) {
+      try {
+        if (await widget.sourceEngine!.hasCookie('wenku8_web')) {
+          final sources = await widget.db.getBookSources();
+          final wenku = sources.where((s) => s.id == 'wenku8_web').firstOrNull;
+          if (wenku != null) {
+            await widget.sourceEngine!.syncRemoteShelf(wenku);
+          }
+        }
+      } catch (_) {}
+    }
+    await _reload();
   }
 
   void _cycleViewMode() {
@@ -194,8 +223,50 @@ class _BookshelfPageState extends State<BookshelfPage> {
     await _reload();
   }
 
+  List<ShelfBookItem> get _filteredItems => _sourceFilter == 'all'
+      ? _items
+      : _items.where((i) => i.book.sourceId == _sourceFilter).toList();
+
+  Widget _buildSourceFilterBar() {
+    final sourceIds = <String>{
+      for (final item in _items) item.book.sourceId,
+    }.toList();
+    if (sourceIds.length <= 1) return const SizedBox.shrink();
+
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: Text('全部 (${_items.length})'),
+              selected: _sourceFilter == 'all',
+              onSelected: (_) => setState(() => _sourceFilter = 'all'),
+            ),
+          ),
+          for (final id in sourceIds)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                label: Text(
+                  '${_sourceNames[id] ?? id} (${_items.where((i) => i.book.sourceId == id).length})',
+                ),
+                selected: _sourceFilter == id,
+                onSelected: (_) => setState(() => _sourceFilter = id),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final visibleItems = _filteredItems;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -237,23 +308,34 @@ class _BookshelfPageState extends State<BookshelfPage> {
           ? const Center(child: CircularProgressIndicator())
           : _items.isEmpty
               ? _EmptyShelfView(onImport: _importLocalFile)
-              : RefreshIndicator(
-                  onRefresh: _reload,
-                  child: switch (_viewMode) {
-                    ShelfViewMode.spine3d => SingleChildScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.only(bottom: 100),
-                        child: Spine3DShelf(
-                          items: _items,
-                          onOpen: _openBook,
-                          onOpenDetail: _openBookDetail,
-                          onDelete: _confirmDelete,
-                          sourceEngine: widget.sourceEngine,
-                        ),
+              : Column(
+                  children: [
+                    _buildSourceFilterBar(),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: _handlePullRefresh,
+                        child: visibleItems.isEmpty
+                            ? const Center(child: Text('该分类下暂无书籍'))
+                            : switch (_viewMode) {
+                                ShelfViewMode.spine3d => SingleChildScrollView(
+                                    physics: const AlwaysScrollableScrollPhysics(),
+                                    padding: const EdgeInsets.only(bottom: 100),
+                                    child: Spine3DShelf(
+                                      items: visibleItems,
+                                      onOpen: _openBook,
+                                      onOpenDetail: _openBookDetail,
+                                      onDelete: _confirmDelete,
+                                      sourceEngine: widget.sourceEngine,
+                                    ),
+                                  ),
+                                ShelfViewMode.grid =>
+                                    _buildGridWithHero(visibleItems),
+                                ShelfViewMode.list =>
+                                    _buildListWithHero(visibleItems),
+                              },
                       ),
-                    ShelfViewMode.grid => _buildGridWithHero(),
-                    ShelfViewMode.list => _buildListWithHero(),
-                  },
+                    ),
+                  ],
                 ),
     );
   }
@@ -335,10 +417,10 @@ class _BookshelfPageState extends State<BookshelfPage> {
     );
   }
 
-  Widget _buildGridWithHero() {
+  Widget _buildGridWithHero(List<ShelfBookItem> items) {
     return CustomScrollView(
       slivers: [
-        SliverToBoxAdapter(child: _buildContinueReadingHero(_items.first)),
+        SliverToBoxAdapter(child: _buildContinueReadingHero(items.first)),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
           sliver: SliverGrid(
@@ -350,7 +432,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
             ),
             delegate: SliverChildBuilderDelegate(
               (context, index) {
-                final item = _items[index];
+                final item = items[index];
                 return InkWell(
                   borderRadius: BorderRadius.circular(12),
                   onTap: () => _openBookDetail(item),
@@ -377,7 +459,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                       Text(
                         item.progress?.chapterTitle.isNotEmpty == true
                             ? item.progress!.chapterTitle
-                            : '${item.chapterCount} 章',
+                            : '${_sourceNames[item.book.sourceId] ?? item.book.sourceId} · ${item.chapterCount} 章',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall,
@@ -386,7 +468,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                   ),
                 );
               },
-              childCount: _items.length,
+              childCount: items.length,
             ),
           ),
         ),
@@ -394,13 +476,13 @@ class _BookshelfPageState extends State<BookshelfPage> {
     );
   }
 
-  Widget _buildListWithHero() {
+  Widget _buildListWithHero(List<ShelfBookItem> items) {
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 100),
-      itemCount: _items.length + 1,
+      itemCount: items.length + 1,
       itemBuilder: (context, index) {
-        if (index == 0) return _buildContinueReadingHero(_items.first);
-        final item = _items[index - 1];
+        if (index == 0) return _buildContinueReadingHero(items.first);
+        final item = items[index - 1];
         return ListTile(
           leading: SizedBox(
             width: 48,
@@ -418,7 +500,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           subtitle: Text(
-            '${item.book.isLocal ? '本地' : '在线'} · ${item.chapterCount} 章'
+            '${_sourceNames[item.book.sourceId] ?? item.book.sourceId} · ${item.chapterCount} 章'
             '${item.progress?.chapterTitle.isNotEmpty == true ? ' · ${item.progress!.chapterTitle}' : ''}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

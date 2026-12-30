@@ -217,4 +217,75 @@ void main() {
     expect(posts[1].floor, 2);
     expect(posts[1].content, contains('感谢分享！'));
   });
+
+  test('Wenku8 detail strips action links from author and extracts real synopsis', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    final cacheDir = await Directory.systemTemp.createTemp('lnr_detail_clean_');
+    addTearDown(() async {
+      await db.close();
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    await BuiltinBookSources.seedIfEmpty(db);
+    final wenku = (await db.getBookSources()).firstWhere((s) => s.id == 'wenku8_web');
+    final cacheManager = CacheManager(
+      db: db,
+      cacheRootProvider: () async => cacheDir,
+    );
+
+    final mockClient = MockClient((request) async {
+      if (request.url.path.endsWith('/book/3835.htm')) {
+        const html = '''
+        <html><body><div id="content">
+          <table>
+            <tr><td><span style="font-size:16px;"><b>绝对城学长的妖怪学讲座[推一下!] [举报/报错]</b></span></td></tr>
+            <tr><td>小说作者：峰守ひろかず</td><td>文章状态：连载中</td></tr>
+            <tr><td><img src="https://img.wenku8.com/image/3/3835/3835s.jpg"/></td>
+              <td>
+                <span class="hottext">最近章节：</span><a href="#">第十一卷 三章 彭侯</a>
+                <span class="hottext">内容简介：</span><br/>
+                <span style="font-size:14px;">大学生礼音与怪人学长一起解开都市妖怪谜团的故事。</span>
+              </td>
+            </tr>
+          </table>
+          <a href="https://www.wenku8.net/novel/3/3835/index.htm">小说目录</a>
+        </div></body></html>''';
+        return http.Response.bytes(gbk.encode(html), 200);
+      }
+      if (request.url.path.endsWith('/novel/3/3835/index.htm')) {
+        const toc = '''
+        <html><body><table class="css">
+          <tr><td class="vcss" colspan="4">第一卷</td></tr>
+          <tr><td class="ccss"><a href="1001.htm">序章</a></td></tr>
+        </table></body></html>''';
+        return http.Response.bytes(gbk.encode(toc), 200);
+      }
+      return http.Response('Not Found', 404);
+    });
+
+    final engine = BookSourceEngine(
+      db: db,
+      cacheManager: cacheManager,
+      client: mockClient,
+    );
+
+    final detail = await engine.fetchDetailAndToc(
+      wenku,
+      const RemoteBookSummary(
+        sourceId: 'wenku8_web',
+        title: '绝对城学长的妖怪学讲座',
+        author: '',
+        bookUrl: 'https://www.wenku8.net/book/3835.htm',
+      ),
+    );
+
+    expect(detail.book.author, '峰守ひろかず');
+    expect(detail.book.author, isNot(contains('推一下')));
+    expect(detail.book.intro, contains('解开都市妖怪谜团'));
+    expect(detail.book.coverUrl, 'https://img.wenku8.com/image/3/3835/3835s.jpg');
+    expect(detail.chapters.length, 1);
+  });
 }

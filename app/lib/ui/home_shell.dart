@@ -10,8 +10,7 @@ import '../data/sync/webdav_sync_service.dart';
 import 'bookshelf/bookshelf_page.dart';
 import 'discover/discover_page.dart';
 import 'discover/webview_html_fetcher.dart';
-import 'settings/settings_page.dart';
-import 'sources/sources_page.dart';
+import 'profile/profile_page.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -82,15 +81,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       DiscoverPage(
         db: widget.db,
         engine: widget.sourceEngine,
+        syncManager: widget.syncManager,
         onShelfChanged: () => setState(() => _shelfRefreshVersion++),
       ),
-      SourcesPage(db: widget.db),
-      SettingsPage(
-        cacheManager: widget.cacheManager,
-        syncManager: widget.syncManager,
+      ProfilePage(
         db: widget.db,
+        cacheManager: widget.cacheManager,
         sourceEngine: widget.sourceEngine,
-        onDataSynced: () => setState(() => _shelfRefreshVersion++),
+        syncManager: widget.syncManager,
+        onDataChanged: () => setState(() => _shelfRefreshVersion++),
       ),
     ];
 
@@ -108,7 +107,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         ],
       ),
       bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        minimum: const EdgeInsets.fromLTRB(24, 0, 24, 12),
         child: Container(
           decoration: BoxDecoration(
             color: (isDark ? scheme.surfaceContainerHigh : const Color(0xFFFFFDFA))
@@ -147,14 +146,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   label: '发现',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.extension_outlined),
-                  selectedIcon: Icon(Icons.extension_rounded),
-                  label: '书源',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.tune_outlined),
-                  selectedIcon: Icon(Icons.tune_rounded),
-                  label: '设置',
+                  icon: Icon(Icons.person_outline_rounded),
+                  selectedIcon: Icon(Icons.person_rounded),
+                  label: '我的',
                 ),
               ],
             ),

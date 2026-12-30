@@ -4,12 +4,10 @@ import '../../data/db/app_database.dart';
 import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
 import '../../data/source/book_source_rule.dart';
-import '../../data/source/wenku_native_service.dart';
+import '../../data/sync/webdav_sync_service.dart';
 import '../account/account_center_page.dart';
-import '../reader/reader_page.dart';
+import '../bookshelf/book_detail_page.dart';
 import '../widgets/book_cover_image.dart';
-import 'reviews_page.dart';
-import 'web_action_page.dart';
 import 'web_login_page.dart';
 
 class DiscoverPage extends StatefulWidget {
@@ -17,11 +15,13 @@ class DiscoverPage extends StatefulWidget {
     super.key,
     required this.db,
     required this.engine,
+    this.syncManager,
     this.onShelfChanged,
   });
 
   final AppDatabase db;
   final BookSourceEngine engine;
+  final SyncManager? syncManager;
   final VoidCallback? onShelfChanged;
 
   @override
@@ -222,11 +222,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
     if (source == null) return;
     final searchAuthor = await Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
-        builder: (context) => _RemoteBookDetailPage(
+        builder: (context) => BookDetailPage(
           db: widget.db,
-          engine: widget.engine,
-          source: source,
-          summary: summary,
+          remoteSummary: summary,
+          remoteSource: source,
+          sourceEngine: widget.engine,
+          syncManager: widget.syncManager,
           onShelfChanged: widget.onShelfChanged,
         ),
       ),
@@ -510,338 +511,6 @@ class _DiscoverBookCard extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _RemoteBookDetailPage extends StatefulWidget {
-  const _RemoteBookDetailPage({
-    required this.db,
-    required this.engine,
-    required this.source,
-    required this.summary,
-    this.onShelfChanged,
-  });
-
-  final AppDatabase db;
-  final BookSourceEngine engine;
-  final BookSource source;
-  final RemoteBookSummary summary;
-  final VoidCallback? onShelfChanged;
-
-  @override
-  State<_RemoteBookDetailPage> createState() => _RemoteBookDetailPageState();
-}
-
-class _RemoteBookDetailPageState extends State<_RemoteBookDetailPage> {
-  RemoteBookDetail? _detail;
-  bool _loading = true;
-  bool _inShelf = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadDetail();
-  }
-
-  Future<void> _loadDetail() async {
-    try {
-      final detail = await widget.engine.fetchDetailAndToc(
-        widget.source,
-        widget.summary,
-      );
-      final existing = await widget.db.getBook(detail.book.id);
-      if (!mounted) return;
-      setState(() {
-        _detail = detail;
-        _inShelf = existing?.inShelf == true;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = '加载详情失败：$e'.replaceFirst('FormatException: ', '');
-        _loading = false;
-      });
-    }
-  }
-
-  Future<void> _addToShelf() async {
-    final detail = _detail;
-    if (detail == null) return;
-    await widget.db.upsertBook(detail.book);
-    await widget.db.replaceChapters(detail.book.id, detail.chapters);
-    widget.onShelfChanged?.call();
-    if (!mounted) return;
-    setState(() => _inShelf = true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已加入书架：《${detail.book.title}》')),
-    );
-  }
-
-  Future<void> _startReading({int chapterIndex = 0}) async {
-    final detail = _detail;
-    if (detail == null) return;
-    if (!_inShelf) {
-      await _addToShelf();
-    }
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => ReaderPage(
-          db: widget.db,
-          book: detail.book,
-          initialChapterIndex: chapterIndex,
-          sourceEngine: widget.engine,
-        ),
-      ),
-    );
-  }
-
-  Future<void> _runNativeWenkuAction(String kind, int aid) async {
-    final service = WenkuNativeService(widget.engine);
-    try {
-      final msg = kind == 'vote'
-          ? await service.voteBook(widget.source, aid)
-          : await service.addToCloudShelf(widget.source, aid);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('操作失败：${'$e'.replaceFirst('FormatException: ', '')}'),
-        ),
-      );
-    }
-  }
-
-  List<Widget> _buildSourceBookActions(BuildContext context) {
-    final aid = WenkuNativeService.extractAid(widget.summary.bookUrl);
-    if (widget.source.id == 'wenku8_web' && aid != null) {
-      return [
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            ActionChip(
-              avatar: const Icon(Icons.cloud_upload_outlined, size: 16),
-              label: const Text('云端收藏'),
-              onPressed: () => _runNativeWenkuAction('shelf', aid),
-            ),
-            ActionChip(
-              avatar: const Icon(Icons.thumb_up_alt_outlined, size: 16),
-              label: const Text('推荐作品'),
-              onPressed: () => _runNativeWenkuAction('vote', aid),
-            ),
-            ActionChip(
-              avatar: const Icon(Icons.forum_outlined, size: 16),
-              label: const Text('评论'),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (context) => ReviewsPage(
-                    engine: widget.engine,
-                    source: widget.source,
-                    bookTitle: _detail?.book.title ?? widget.summary.title,
-                    aid: aid,
-                  ),
-                ),
-              ),
-            ),
-            ActionChip(
-              avatar: const Icon(Icons.flag_outlined, size: 16),
-              label: const Text('举报 / 纠错'),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (context) => WebActionPage(
-                    title: '${widget.summary.title} · 举报 / 纠错',
-                    url: 'https://www.wenku8.net/newmessage.php?tosys=1&title=Book%20$aid',
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ];
-    }
-
-    List<SourceAction> actions = const [];
-    try {
-      actions = BookSourceRule.fromJsonString(widget.source.ruleJson).bookActions;
-    } catch (_) {}
-    if (actions.isEmpty) return const [];
-
-    IconData iconFor(String key) => switch (key) {
-      'review' => Icons.forum_outlined,
-      'vote' => Icons.thumb_up_alt_outlined,
-      'shelf' => Icons.bookmark_add_outlined,
-      'report' => Icons.flag_outlined,
-      _ => Icons.open_in_browser_rounded,
-    };
-
-    return [
-      const SizedBox(height: 12),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final act in actions)
-            ActionChip(
-              avatar: Icon(iconFor(act.icon), size: 16),
-              label: Text(act.label),
-              onPressed: () {
-                final targetUrl = act.resolveUrl(
-                  bookUrl: widget.summary.bookUrl,
-                );
-                if (targetUrl.isEmpty) return;
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (context) => WebActionPage(
-                      title: '${widget.summary.title} · ${act.label}',
-                      url: targetUrl,
-                    ),
-                  ),
-                );
-              },
-            ),
-        ],
-      ),
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.summary.title)),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(_error!, textAlign: TextAlign.center),
-                        const SizedBox(height: 16),
-                        FilledButton.icon(
-                          onPressed: () {
-                            setState(() {
-                              _loading = true;
-                              _error = null;
-                            });
-                            _loadDetail();
-                          },
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                          label: const Text('重试加载'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _detail!.book.title,
-                            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          if (_detail!.book.author.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () {
-                                final clean = _detail!.book.author
-                                    .replaceFirst(RegExp(r'^作者[:：]\s*'), '')
-                                    .trim();
-                                if (clean.isNotEmpty) {
-                                  Navigator.of(context).pop(clean);
-                                }
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 2),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      _detail!.book.author,
-                                      style: TextStyle(
-                                        color: Theme.of(context).colorScheme.primary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Icon(
-                                      Icons.search_rounded,
-                                      size: 14,
-                                      color: Theme.of(context).colorScheme.primary,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                          if (_detail!.book.intro.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              _detail!.book.intro,
-                              maxLines: 4,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                          const SizedBox(height: 14),
-                          Row(
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: _inShelf ? null : _addToShelf,
-                                icon: Icon(_inShelf ? Icons.check_rounded : Icons.add_rounded),
-                                label: Text(_inShelf ? '已在书架' : '加入书架'),
-                              ),
-                              const SizedBox(width: 12),
-                              FilledButton.icon(
-                                onPressed: _detail!.chapters.isEmpty
-                                    ? null
-                                    : () => _startReading(),
-                                icon: const Icon(Icons.menu_book_rounded),
-                                label: const Text('立即阅读'),
-                              ),
-                            ],
-                          ),
-                          ..._buildSourceBookActions(context),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      child: Text('目录（共 ${_detail!.chapters.length} 章）'),
-                    ),
-                    Expanded(
-                      child: ListView.builder(
-                        itemCount: _detail!.chapters.length,
-                        itemBuilder: (context, index) {
-                          final ch = _detail!.chapters[index];
-                          return ListTile(
-                            dense: true,
-                            title: Text(ch.title),
-                            subtitle: Text(ch.volumeName),
-                            onTap: () => _startReading(chapterIndex: index),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
     );
   }
 }

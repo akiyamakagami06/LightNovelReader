@@ -3,9 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/cache/cache_manager.dart';
 import '../../data/db/app_database.dart';
-import '../../data/source/book_source_engine.dart';
 import '../../data/sync/webdav_sync_service.dart';
-import '../account/account_center_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -13,14 +11,12 @@ class SettingsPage extends StatefulWidget {
     required this.cacheManager,
     required this.syncManager,
     this.db,
-    this.sourceEngine,
     this.onDataSynced,
   });
 
   final CacheManager cacheManager;
   final SyncManager syncManager;
   final AppDatabase? db;
-  final BookSourceEngine? sourceEngine;
   final VoidCallback? onDataSynced;
 
   @override
@@ -42,6 +38,9 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _syncBusy = false;
   String? _syncStatus;
 
+  bool _autoAddOnCloudFav = true;
+  bool _autoSyncCloudOnRefresh = true;
+
   @override
   void initState() {
     super.initState();
@@ -61,6 +60,10 @@ class _SettingsPageState extends State<SettingsPage> {
     final max = await widget.cacheManager.getMaxBytes();
     final count = await widget.cacheManager.cachedFileCount();
     final syncCfg = await widget.syncManager.loadConfig();
+    final autoAddRaw = await widget.db?.getSetting('shelf.autoAddOnCloudFav');
+    final autoRefreshRaw = await widget.db?.getSetting(
+      'shelf.autoSyncCloudOnRefresh',
+    );
     if (!mounted) return;
     setState(() {
       _usedBytes = used;
@@ -68,6 +71,9 @@ class _SettingsPageState extends State<SettingsPage> {
       _fileCount = count;
       _syncEnabled = syncCfg.enabled;
       _lastSyncAt = syncCfg.lastSyncAt;
+      _autoAddOnCloudFav = autoAddRaw == null || autoAddRaw == 'true';
+      _autoSyncCloudOnRefresh =
+          autoRefreshRaw == null || autoRefreshRaw == 'true';
       _urlController.text = syncCfg.baseUrl;
       _userController.text = syncCfg.username;
       _passController.text = syncCfg.password;
@@ -180,27 +186,38 @@ class _SettingsPageState extends State<SettingsPage> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
               children: [
-                if (widget.db != null && widget.sourceEngine != null) ...[
+                if (widget.db != null) ...[
                   Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.account_box_outlined),
-                      title: const Text(
-                        '书源账号中心',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: const Text('切换轻小说文库 / 轻之文库等多书源账号、查看积分与同步云书架'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (context) => AccountCenterPage(
-                            db: widget.db!,
-                            engine: widget.sourceEngine!,
-                            onShelfChanged: widget.onDataSynced,
-                          ),
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          title: const Text('云端收藏时自动加入本地书架'),
+                          subtitle: const Text('在详情页点「云端收藏」时同步收入本机书架'),
+                          value: _autoAddOnCloudFav,
+                          onChanged: (v) async {
+                            setState(() => _autoAddOnCloudFav = v);
+                            await widget.db!.setSetting(
+                              'shelf.autoAddOnCloudFav',
+                              v ? 'true' : 'false',
+                            );
+                          },
                         ),
-                      ),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          title: const Text('下拉书架时同步文库云书架'),
+                          subtitle: const Text('下拉刷新书架时顺手拉取官网新增收藏'),
+                          value: _autoSyncCloudOnRefresh,
+                          onChanged: (v) async {
+                            setState(() => _autoSyncCloudOnRefresh = v);
+                            await widget.db!.setSetting(
+                              'shelf.autoSyncCloudOnRefresh',
+                              v ? 'true' : 'false',
+                            );
+                          },
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 14),
