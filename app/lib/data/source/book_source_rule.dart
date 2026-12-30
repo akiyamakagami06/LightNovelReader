@@ -11,6 +11,7 @@ class BookSourceRule {
     this.charset = 'auto',
     this.headers = const {},
     this.loginUrl = '',
+    this.shelfUrl = '',
     this.discoverFeeds = const {},
     this.discoverList = '',
     required this.searchUrl,
@@ -42,6 +43,7 @@ class BookSourceRule {
   final String charset;
   final Map<String, String> headers;
   final String loginUrl;
+  final String shelfUrl;
   final Map<String, String> discoverFeeds;
   final String discoverList;
   final String searchUrl;
@@ -73,6 +75,7 @@ class BookSourceRule {
     'charset': charset,
     if (headers.isNotEmpty) 'headers': headers,
     if (loginUrl.isNotEmpty) 'loginUrl': loginUrl,
+    if (shelfUrl.isNotEmpty) 'shelfUrl': shelfUrl,
     if (discoverFeeds.isNotEmpty) 'discoverFeeds': discoverFeeds,
     if (discoverList.isNotEmpty) 'discoverList': discoverList,
     'searchUrl': searchUrl,
@@ -151,6 +154,7 @@ class BookSourceRule {
       charset: opt('charset', 'auto'),
       headers: headers,
       loginUrl: opt('loginUrl'),
+      shelfUrl: opt('shelfUrl'),
       discoverFeeds: discoverFeeds,
       discoverList: opt('discoverList'),
       searchUrl: req('searchUrl'),

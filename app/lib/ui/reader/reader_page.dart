@@ -61,7 +61,59 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _initReader() async {
     final settings = await ReaderSettings.load(widget.db);
-    final chapters = await widget.db.getChapters(widget.book.id);
+    var chapters = await widget.db.getChapters(widget.book.id);
+    // If an online book was synced from Wenku8 cloud shelf without chapters yet, fetch TOC on demand.
+    if (chapters.isEmpty &&
+        !widget.book.isLocal &&
+        widget.book.localPath.startsWith('http') &&
+        widget.sourceEngine != null) {
+      try {
+        final sources = await widget.db.getBookSources();
+        final source = sources
+            .where((s) => s.id == widget.book.sourceId)
+            .firstOrNull;
+        if (source != null) {
+          final detail = await widget.sourceEngine!.fetchDetailAndToc(
+            source,
+            RemoteBookSummary(
+              sourceId: source.id,
+              title: widget.book.title,
+              bookUrl: widget.book.localPath,
+              author: widget.book.author,
+              coverUrl: widget.book.coverUrl,
+            ),
+          );
+          if (detail.chapters.isNotEmpty) {
+            await widget.db.upsertBook(
+              widget.book.copyWith(
+                author: detail.book.author.isNotEmpty
+                    ? detail.book.author
+                    : widget.book.author,
+                coverUrl: detail.book.coverUrl.isNotEmpty
+                    ? detail.book.coverUrl
+                    : widget.book.coverUrl,
+                intro: detail.book.intro.isNotEmpty
+                    ? detail.book.intro
+                    : widget.book.intro,
+              ),
+            );
+            final remapped = [
+              for (final ch in detail.chapters)
+                Chapter(
+                  id: '${widget.book.id}:${ch.chapterIndex}',
+                  bookId: widget.book.id,
+                  volumeName: ch.volumeName,
+                  chapterIndex: ch.chapterIndex,
+                  title: ch.title,
+                  url: ch.url,
+                ),
+            ];
+            await widget.db.replaceChapters(widget.book.id, remapped);
+            chapters = remapped;
+          }
+        }
+      } catch (_) {}
+    }
     final saved = await widget.db.getProgress(widget.book.id);
     final startIdx = (widget.initialChapterIndex ?? saved?.chapterIndex ?? 0)
         .clamp(0, chapters.isEmpty ? 0 : chapters.length - 1);

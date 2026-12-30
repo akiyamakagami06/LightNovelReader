@@ -16,6 +16,7 @@ class BuiltinBookSources {
       'Referer': 'https://www.wenku8.net/',
     },
     loginUrl: 'https://www.wenku8.net/login.php?do=submit',
+    shelfUrl: 'https://www.wenku8.net/modules/article/bookcase.php',
     discoverFeeds: {
       '最新更新':
           'https://www.wenku8.net/modules/article/toplist.php?sort=lastupdate&page={{page}}',
@@ -71,7 +72,9 @@ class BuiltinBookSources {
     if (oldWenku != null) {
       try {
         final parsed = BookSourceRule.fromJsonString(oldWenku.ruleJson);
-        if (parsed.discoverFeeds.isEmpty || parsed.loginUrl.isEmpty) {
+        if (parsed.discoverFeeds.isEmpty ||
+            parsed.loginUrl.isEmpty ||
+            parsed.shelfUrl.isEmpty) {
           await db.upsertBookSource(toBookSource(wenku8WebTemplate));
         }
       } catch (_) {}

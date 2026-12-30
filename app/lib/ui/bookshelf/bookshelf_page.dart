@@ -34,6 +34,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
   List<ShelfBookItem> _items = const [];
   bool _loading = true;
   bool _importing = false;
+  bool _syncingCloudShelf = false;
   ShelfViewMode _viewMode = ShelfViewMode.spine3d;
 
   @override
@@ -127,6 +128,43 @@ class _BookshelfPageState extends State<BookshelfPage> {
     }
   }
 
+  Future<void> _syncWenkuCloudShelf() async {
+    final engine = widget.sourceEngine;
+    if (engine == null || _syncingCloudShelf) return;
+    setState(() => _syncingCloudShelf = true);
+    try {
+      final sources = await widget.db.getBookSources();
+      final wenku = sources.where((s) => s.id == 'wenku8_web').firstOrNull ??
+          sources.where((s) => s.enabled).firstOrNull;
+      if (wenku == null) {
+        throw const FormatException('请先在「书源」页启用轻小说文库书源');
+      }
+      final count = await engine.syncRemoteShelf(wenku);
+      await _reload();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            count > 0
+                ? '已同步文库云书架：共 $count 本轻小说'
+                : '未在文库云书架中发现收藏书籍（请确认已在「发现」页完成网页登录）',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '同步云书架失败：${'$e'.replaceFirst('FormatException: ', '')}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _syncingCloudShelf = false);
+    }
+  }
+
   Future<void> _openBook(ShelfBookItem item) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -150,6 +188,18 @@ class _BookshelfPageState extends State<BookshelfPage> {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
+          if (widget.sourceEngine != null)
+            IconButton(
+              tooltip: '同步文库云书架',
+              onPressed: _syncingCloudShelf ? null : _syncWenkuCloudShelf,
+              icon: _syncingCloudShelf
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cloud_download_outlined),
+            ),
           IconButton(
             tooltip: _viewModeTooltip(),
             onPressed: _cycleViewMode,

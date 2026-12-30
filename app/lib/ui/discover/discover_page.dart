@@ -212,6 +212,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              leading: const Icon(Icons.cloud_download_outlined),
+              title: const Text('同步文库云书架到本软件'),
+              subtitle: const Text('把你在轻小说文库官网收藏的书全部拉进书架'),
+              onTap: () => Navigator.pop(context, 'sync_shelf'),
+            ),
+            ListTile(
               leading: const Icon(Icons.public_rounded),
               title: const Text('重新打开内置网页验证 / 登录'),
               subtitle: const Text('遇到验证码或会话过期时使用，会话仅存手机本地'),
@@ -226,7 +232,25 @@ class _DiscoverPageState extends State<DiscoverPage> {
         ),
       ),
     );
-    if (action == 'reverify') {
+    if (action == 'sync_shelf') {
+      try {
+        final count = await widget.engine.syncRemoteShelf(source);
+        widget.onShelfChanged?.call();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已同步文库云书架：共 $count 本书')),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '同步失败：${'$e'.replaceFirst('FormatException: ', '')}',
+            ),
+          ),
+        );
+      }
+    } else if (action == 'reverify') {
       await _openBrowserVerify();
     } else if (action == 'logout') {
       await widget.engine.clearCookie(source.id);

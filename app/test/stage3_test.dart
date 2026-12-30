@@ -327,4 +327,57 @@ void main() {
     expect(detail.book.coverUrl, 'https://img.example.com/c.jpg');
     expect(detail.chapters.length, 1);
   });
+
+  test('BookSourceEngine syncRemoteShelf parses Wenku8 bookcase into local shelf', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    final cacheDir = await Directory.systemTemp.createTemp('lnr_shelf_sync_');
+    addTearDown(() async {
+      await db.close();
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    await BuiltinBookSources.seedIfEmpty(db);
+    final source = (await db.getBookSources()).first;
+    final cacheManager = CacheManager(
+      db: db,
+      cacheRootProvider: () async => cacheDir,
+    );
+
+    final mockClient = MockClient((request) async {
+      if (request.url.path.endsWith('/bookcase.php')) {
+        const html = '''
+        <html><body><table class="grid">
+          <tr>
+            <td><a href="/book/2930.htm">弹珠汽水瓶里的千岁同学</a></td>
+            <td><a href="/modules/article/articleinfo.php?id=3835">被放逐的宫廷魔导师</a></td>
+          </tr>
+        </table></body></html>''';
+        return http.Response.bytes(gbk.encode(html), 200);
+      }
+      return http.Response('Not Found', 404);
+    });
+
+    final engine = BookSourceEngine(
+      db: db,
+      cacheManager: cacheManager,
+      client: mockClient,
+    );
+
+    final count = await engine.syncRemoteShelf(source);
+    expect(count, 2);
+
+    final shelf = await db.getShelfBooks();
+    expect(shelf.length, 2);
+    expect(
+      shelf.map((b) => b.title),
+      containsAll(['弹珠汽水瓶里的千岁同学', '被放逐的宫廷魔导师']),
+    );
+    expect(
+      shelf.firstWhere((b) => b.title == '被放逐的宫廷魔导师').coverUrl,
+      'https://img.wenku8.com/image/3/3835/3835s.jpg',
+    );
+  });
 }

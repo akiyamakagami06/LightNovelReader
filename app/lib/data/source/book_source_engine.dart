@@ -335,6 +335,79 @@ class BookSourceEngine {
     return RemoteBookDetail(book: book, chapters: chapters);
   }
 
+  /// Syncs the user's cloud bookshelf from a logged-in source (e.g. Wenku8 `bookcase.php`)
+  /// into the local SQLite shelf without overwriting existing reading progress.
+  Future<int> syncRemoteShelf(BookSource source) async {
+    final rule = BookSourceRule.fromJsonString(source.ruleJson);
+    if (rule.shelfUrl.isEmpty) {
+      throw const FormatException('当前书源未配置云书架地址');
+    }
+    final uri = Uri.parse(rule.shelfUrl);
+    final (htmlText, baseUri) = await _fetchHtmlResilient(
+      uri: uri,
+      sourceId: source.id,
+      headers: rule.headers,
+      charsetName: rule.charset,
+    );
+    final doc = html_parser.parse(htmlText);
+
+    final seenBookUrls = <String>{};
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var syncedCount = 0;
+
+    // Wenku8 bookcase rows link to `/book/<aid>.htm` or `articleinfo.php?id=<aid>`.
+    final aidRegex = RegExp(r'(?:/book/(\d+)\.htm|articleinfo\.php\?id=(\d+))');
+    for (final link in doc.querySelectorAll('table a[href]')) {
+      final rawHref = (link.attributes['href'] ?? '').trim();
+      final match = aidRegex.firstMatch(rawHref);
+      if (match == null) continue;
+      final aidStr = match.group(1) ?? match.group(2);
+      if (aidStr == null) continue;
+      final aid = int.tryParse(aidStr);
+      if (aid == null || aid <= 0) continue;
+
+      final title = link.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (title.isEmpty) continue;
+
+      final bookUrl = baseUri.resolve('/book/$aid.htm').toString();
+      if (!seenBookUrls.add(bookUrl)) continue;
+
+      final bookHash = sha256
+          .convert(utf8.encode('${source.id}:$bookUrl'))
+          .toString()
+          .substring(0, 16);
+      final bookId = '${source.id}:$bookHash';
+      final coverUrl =
+          'https://img.wenku8.com/image/${aid ~/ 1000}/$aid/${aid}s.jpg';
+
+      final existing = await db.getBook(bookId);
+      if (existing == null) {
+        await db.upsertBook(
+          Book(
+            id: bookId,
+            sourceId: source.id,
+            title: title,
+            coverUrl: coverUrl,
+            localPath: bookUrl,
+            inShelf: true,
+            updatedAt: now,
+          ),
+        );
+      } else if (!existing.inShelf || existing.coverUrl.isEmpty) {
+        await db.upsertBook(
+          existing.copyWith(
+            inShelf: true,
+            coverUrl: existing.coverUrl.isEmpty ? coverUrl : existing.coverUrl,
+            localPath: existing.localPath.isEmpty ? bookUrl : existing.localPath,
+            updatedAt: now,
+          ),
+        );
+      }
+      syncedCount++;
+    }
+    return syncedCount;
+  }
+
   /// Fetches chapter text, checking Caches first and storing new downloads
   /// into CacheManager under the user's LRU storage limit.
   Future<String> fetchChapterContent(
