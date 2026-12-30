@@ -1,9 +1,10 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models.dart';
+import '../../data/source/book_source_engine.dart';
+import '../widgets/book_cover_image.dart';
 
 /// 3D perspective book-spine carousel inspired by Wenku8_Flutter & MewX 2.0,
 /// implemented with lightweight Matrix4 transforms (no heavy GPU shaders).
@@ -13,11 +14,13 @@ class Spine3DShelf extends StatefulWidget {
     required this.items,
     required this.onOpen,
     required this.onDelete,
+    this.sourceEngine,
   });
 
   final List<ShelfBookItem> items;
   final ValueChanged<ShelfBookItem> onOpen;
   final ValueChanged<ShelfBookItem> onDelete;
+  final BookSourceEngine? sourceEngine;
 
   @override
   State<Spine3DShelf> createState() => _Spine3DShelfState();
@@ -104,7 +107,15 @@ class _Spine3DShelfState extends State<Spine3DShelf> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          _ShelfCoverImage(book: item.book),
+                          BookCoverImage(
+                            coverUrl: item.book.coverUrl,
+                            title: item.book.title,
+                            author: item.book.author,
+                            sourceId: item.book.sourceId,
+                            isLocal: item.book.isLocal,
+                            borderRadius: 14,
+                            sourceEngine: widget.sourceEngine,
+                          ),
                           // Subtle book spine crease highlight on the left edge
                           Positioned(
                             left: 0,
@@ -254,79 +265,5 @@ class _Spine3DShelfState extends State<Spine3DShelf> {
         ),
       ],
     );
-  }
-}
-
-class _ShelfCoverImage extends StatelessWidget {
-  const _ShelfCoverImage({required this.book});
-
-  final Book book;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final cover = book.coverUrl;
-
-    Widget fallback() => Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.primaryContainer,
-            scheme.surfaceContainerHighest,
-          ],
-        ),
-      ),
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Icon(
-            Icons.auto_stories_rounded,
-            size: 20,
-            color: scheme.onPrimaryContainer.withValues(alpha: 0.7),
-          ),
-          Text(
-            book.title,
-            maxLines: 4,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurface,
-              height: 1.35,
-            ),
-          ),
-          Text(
-            book.author.isNotEmpty ? book.author : (book.isLocal ? '本地导入' : '在线轻小说'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-          ),
-        ],
-      ),
-    );
-
-    if (cover.startsWith('http://') || cover.startsWith('https://')) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: Image.network(
-          cover,
-          fit: BoxFit.cover,
-          headers: const {'Referer': 'https://www.wenku8.net/'},
-          errorBuilder: (_, _, _) => fallback(),
-        ),
-      );
-    }
-    if (cover.isNotEmpty && File(cover).existsSync()) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: Image.file(File(cover), fit: BoxFit.cover),
-      );
-    }
-    return fallback();
   }
 }

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +7,7 @@ import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
 import '../../data/sync/webdav_sync_service.dart';
 import '../reader/reader_page.dart';
+import '../widgets/book_cover_image.dart';
 import 'spine_3d_shelf.dart';
 
 enum ShelfViewMode { spine3d, grid, list }
@@ -183,6 +182,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                           items: _items,
                           onOpen: _openBook,
                           onDelete: _confirmDelete,
+                          sourceEngine: widget.sourceEngine,
                         ),
                       ),
                     ShelfViewMode.grid => _buildGridWithHero(),
@@ -219,7 +219,11 @@ class _BookshelfPageState extends State<BookshelfPage> {
           SizedBox(
             width: 54,
             height: 76,
-            child: _BookCoverCard(book: recent.book, compact: true),
+            child: _BookCoverCard(
+              book: recent.book,
+              compact: true,
+              sourceEngine: widget.sourceEngine,
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -288,7 +292,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(child: _BookCoverCard(book: item.book)),
+                      Expanded(
+                        child: _BookCoverCard(
+                          book: item.book,
+                          sourceEngine: widget.sourceEngine,
+                        ),
+                      ),
                       const SizedBox(height: 6),
                       Text(
                         item.book.title,
@@ -330,7 +339,11 @@ class _BookshelfPageState extends State<BookshelfPage> {
           leading: SizedBox(
             width: 48,
             height: 68,
-            child: _BookCoverCard(book: item.book, compact: true),
+            child: _BookCoverCard(
+              book: item.book,
+              compact: true,
+              sourceEngine: widget.sourceEngine,
+            ),
           ),
           title: Text(
             item.book.title,
@@ -357,64 +370,18 @@ class _BookshelfPageState extends State<BookshelfPage> {
 }
 
 class _BookCoverCard extends StatelessWidget {
-  const _BookCoverCard({required this.book, this.compact = false});
+  const _BookCoverCard({
+    required this.book,
+    this.compact = false,
+    this.sourceEngine,
+  });
 
   final Book book;
   final bool compact;
+  final BookSourceEngine? sourceEngine;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final cover = book.coverUrl;
-    final isNetwork = cover.startsWith('http://') || cover.startsWith('https://');
-    final isLocalFile = !isNetwork && cover.isNotEmpty && File(cover).existsSync();
-
-    Widget fallback() => Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.primaryContainer.withValues(alpha: 0.7),
-            scheme.surfaceContainerHighest,
-          ],
-        ),
-      ),
-      padding: EdgeInsets.all(compact ? 5 : 10),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!compact)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: scheme.surface.withValues(alpha: 0.85),
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: Text(
-                book.isLocal ? '本地' : '在线',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.primary,
-                ),
-              ),
-            ),
-          Text(
-            book.title,
-            maxLines: compact ? 2 : 4,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: compact ? 9 : 12,
-              fontWeight: FontWeight.w700,
-              color: scheme.onSurface,
-            ),
-          ),
-        ],
-      ),
-    );
-
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(compact ? 8 : 12),
@@ -426,18 +393,15 @@ class _BookCoverCard extends StatelessWidget {
           ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(compact ? 8 : 12),
-        child: isNetwork
-            ? Image.network(
-                cover,
-                fit: BoxFit.cover,
-                headers: const {'Referer': 'https://www.wenku8.net/'},
-                errorBuilder: (_, _, _) => fallback(),
-              )
-            : isLocalFile
-                ? Image.file(File(cover), fit: BoxFit.cover)
-                : fallback(),
+      child: BookCoverImage(
+        coverUrl: book.coverUrl,
+        title: book.title,
+        author: book.author,
+        sourceId: book.sourceId,
+        isLocal: book.isLocal,
+        compact: compact,
+        borderRadius: compact ? 8 : 12,
+        sourceEngine: sourceEngine,
       ),
     );
   }

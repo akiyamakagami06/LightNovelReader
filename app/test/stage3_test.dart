@@ -271,4 +271,60 @@ void main() {
     expect(books.length, 1);
     expect(books.first.title, '无职转生');
   });
+
+  test('BookSourceEngine falls back to browserHtmlFallback on SocketException', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    final cacheDir = await Directory.systemTemp.createTemp('lnr_sock_fallback_');
+    addTearDown(() async {
+      await db.close();
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    await BuiltinBookSources.seedIfEmpty(db);
+    final source = (await db.getBookSources()).first;
+    final cacheManager = CacheManager(
+      db: db,
+      cacheRootProvider: () async => cacheDir,
+    );
+
+    final mockClient = MockClient(
+      (_) async => throw const SocketException('Software caused connection abort'),
+    );
+
+    var fallbackCalled = false;
+    final engine = BookSourceEngine(
+      db: db,
+      cacheManager: cacheManager,
+      client: mockClient,
+      browserHtmlFallback: (uri) async {
+        fallbackCalled = true;
+        return (
+          url: uri.toString(),
+          html: '''
+          <html><body><div id="content">
+            <table><tr><td><span><b>宫廷魔导师</b></span><img data-src="https://img.example.com/c.jpg"/></td></tr></table>
+            <table class="css">
+              <tr><td class="vcss">第一卷</td></tr>
+              <tr><td><a href="1.htm">第一章</a></td></tr>
+            </table>
+          </div></body></html>''',
+        );
+      },
+    );
+
+    final detail = await engine.fetchDetailAndToc(
+      source,
+      const RemoteBookSummary(
+        sourceId: 'wenku8_web',
+        title: '宫廷魔导师',
+        bookUrl: 'https://www.wenku8.net/book/3835.htm',
+      ),
+    );
+    expect(fallbackCalled, isTrue);
+    expect(detail.book.coverUrl, 'https://img.example.com/c.jpg');
+    expect(detail.chapters.length, 1);
+  });
 }

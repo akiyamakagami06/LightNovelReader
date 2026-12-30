@@ -5,6 +5,7 @@ import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
 import '../../data/source/book_source_rule.dart';
 import '../reader/reader_page.dart';
+import '../widgets/book_cover_image.dart';
 import 'web_login_page.dart';
 
 class DiscoverPage extends StatefulWidget {
@@ -427,6 +428,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           final item = _results[index];
                           return _DiscoverBookCard(
                             item: item,
+                            engine: widget.engine,
                             onTap: () => _openBookDetail(item),
                           );
                         },
@@ -439,9 +441,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
 }
 
 class _DiscoverBookCard extends StatelessWidget {
-  const _DiscoverBookCard({required this.item, required this.onTap});
+  const _DiscoverBookCard({
+    required this.item,
+    required this.engine,
+    required this.onTap,
+  });
 
   final RemoteBookSummary item;
+  final BookSourceEngine engine;
   final VoidCallback onTap;
 
   @override
@@ -466,25 +473,17 @@ class _DiscoverBookCard extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: SizedBox(
-                width: 64,
-                height: 90,
-                child: item.coverUrl.isNotEmpty
-                    ? Image.network(
-                        item.coverUrl,
-                        fit: BoxFit.cover,
-                        headers: const {'Referer': 'https://www.wenku8.net/'},
-                        errorBuilder: (_, _, _) => Container(
-                          color: scheme.surfaceContainerHighest,
-                          child: const Icon(Icons.book_rounded),
-                        ),
-                      )
-                    : Container(
-                        color: scheme.surfaceContainerHighest,
-                        child: const Icon(Icons.book_rounded),
-                      ),
+            SizedBox(
+              width: 64,
+              height: 90,
+              child: BookCoverImage(
+                coverUrl: item.coverUrl,
+                title: item.title,
+                author: item.author,
+                sourceId: item.sourceId,
+                compact: true,
+                borderRadius: 10,
+                sourceEngine: engine,
               ),
             ),
             const SizedBox(width: 12),
@@ -620,7 +619,29 @@ class _RemoteBookDetailPageState extends State<_RemoteBookDetailPage> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)))
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              _loading = true;
+                              _error = null;
+                            });
+                            _loadDetail();
+                          },
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: const Text('重试加载'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

@@ -53,6 +53,7 @@ class BookSourceEngine {
   final CacheManager cacheManager;
   final http.Client _client;
   BrowserHtmlFallback? browserHtmlFallback;
+  final Set<String> _preferBrowserSources = {};
 
   String _cookieKey(String sourceId) => 'source.cookie.$sourceId';
   String _uaKey(String sourceId) => 'source.ua.$sourceId';
@@ -139,14 +140,10 @@ class BookSourceEngine {
     final urlStr = feedUrlTemplate.replaceAll('{{page}}', '$page');
     final uri = Uri.parse(urlStr);
 
-    final response = await _sendRequest(
-      uri,
+    final (htmlText, baseUri) = await _fetchHtmlResilient(
+      uri: uri,
       sourceId: source.id,
       headers: rule.headers,
-    );
-    final (htmlText, baseUri) = await _resolveHtmlWithBrowserFallback(
-      uri: uri,
-      response: response,
       charsetName: rule.charset,
     );
 
@@ -166,18 +163,14 @@ class BookSourceEngine {
     final urlStr = rule.searchUrl.replaceAll('{{key}}', encodedKey);
     final uri = Uri.parse(urlStr);
 
-    final response = await _sendRequest(
-      uri,
+    final (htmlText, baseUri) = await _fetchHtmlResilient(
+      uri: uri,
       sourceId: source.id,
       method: rule.searchMethod,
       headers: rule.headers,
       body: rule.searchBody.isNotEmpty
           ? rule.searchBody.replaceAll('{{key}}', encodedKey)
           : null,
-    );
-    final (htmlText, baseUri) = await _resolveHtmlWithBrowserFallback(
-      uri: uri,
-      response: response,
       charsetName: rule.charset,
       allowFallback: rule.searchMethod == 'GET',
     );
@@ -252,14 +245,10 @@ class BookSourceEngine {
   ) async {
     final rule = BookSourceRule.fromJsonString(source.ruleJson);
     final detailUri = Uri.parse(summary.bookUrl);
-    final detailResp = await _sendRequest(
-      detailUri,
+    final (detailHtml, detailBase) = await _fetchHtmlResilient(
+      uri: detailUri,
       sourceId: source.id,
       headers: rule.headers,
-    );
-    final (detailHtml, detailBase) = await _resolveHtmlWithBrowserFallback(
-      uri: detailUri,
-      response: detailResp,
       charsetName: rule.charset,
     );
     final detailDoc = html_parser.parse(detailHtml);
@@ -283,14 +272,10 @@ class BookSourceEngine {
       final rawTocUrl = _extractFromDoc(detailDoc, rule.tocUrl);
       if (rawTocUrl.isNotEmpty) {
         final tocUri = Uri.parse(_resolveUrl(detailBase, rawTocUrl));
-        final tocResp = await _sendRequest(
-          tocUri,
+        final (tocHtml, resolvedTocBase) = await _fetchHtmlResilient(
+          uri: tocUri,
           sourceId: source.id,
           headers: rule.headers,
-        );
-        final (tocHtml, resolvedTocBase) = await _resolveHtmlWithBrowserFallback(
-          uri: tocUri,
-          response: tocResp,
           charsetName: rule.charset,
         );
         tocDoc = html_parser.parse(tocHtml);
@@ -374,14 +359,10 @@ class BookSourceEngine {
     final rule = BookSourceRule.fromJsonString(source.ruleJson);
 
     final uri = Uri.parse(chapter.url);
-    final resp = await _sendRequest(
-      uri,
+    final (htmlText, baseUri) = await _fetchHtmlResilient(
+      uri: uri,
       sourceId: source.id,
       headers: rule.headers,
-    );
-    final (htmlText, baseUri) = await _resolveHtmlWithBrowserFallback(
-      uri: uri,
-      response: resp,
       charsetName: rule.charset,
     );
     final doc = html_parser.parse(htmlText);
@@ -427,25 +408,91 @@ class BookSourceEngine {
       }
     }
 
-    final resp = await _sendRequest(
+    final candidates = <Uri>[
+      if (imageUrl.startsWith('http://'))
+        Uri.parse(imageUrl.replaceFirst('http://', 'https://')),
       Uri.parse(imageUrl),
-      sourceId: sourceId,
-      headers: headers,
-    );
-    if (resp.statusCode >= 200 && resp.statusCode < 300) {
-      final bytes = resp.bodyBytes;
-      await cacheManager.putBytes(cacheKey, bytes, extension: '.img');
-      return bytes;
+    ];
+
+    for (final candidate in candidates) {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final resp = await _sendRequest(
+            candidate,
+            sourceId: sourceId,
+            headers: headers,
+          );
+          if (resp.statusCode >= 200 &&
+              resp.statusCode < 300 &&
+              resp.bodyBytes.isNotEmpty) {
+            final bytes = resp.bodyBytes;
+            await cacheManager.putBytes(cacheKey, bytes, extension: '.img');
+            return bytes;
+          }
+          break;
+        } catch (_) {
+          if (attempt == 1) continue;
+        }
+      }
     }
     return null;
   }
 
-  Future<(String, Uri)> _resolveHtmlWithBrowserFallback({
+  /// Resilient HTML fetcher: automatically falls back to the mounted native
+  /// WebView on HTTP 403/503 OR transient SocketException/connection aborts,
+  /// and remembers sources that require browser transport for this session.
+  Future<(String, Uri)> _fetchHtmlResilient({
     required Uri uri,
-    required http.Response response,
+    required String sourceId,
+    String method = 'GET',
+    Map<String, String> headers = const {},
+    String? body,
     required String charsetName,
     bool allowFallback = true,
   }) async {
+    if (allowFallback &&
+        method == 'GET' &&
+        browserHtmlFallback != null &&
+        _preferBrowserSources.contains(sourceId)) {
+      final direct = await browserHtmlFallback!(uri);
+      if (direct != null && direct.html.isNotEmpty) {
+        final resolvedUri = Uri.tryParse(direct.url) ?? uri;
+        _guardResponseHealth(200, direct.html);
+        return (direct.html, resolvedUri);
+      }
+    }
+
+    http.Response? response;
+    Object? networkError;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await _sendRequest(
+          uri,
+          sourceId: sourceId,
+          method: method,
+          headers: headers,
+          body: body,
+        );
+        networkError = null;
+        break;
+      } catch (e) {
+        networkError = e;
+      }
+    }
+
+    if (response == null) {
+      if (allowFallback && method == 'GET' && browserHtmlFallback != null) {
+        final fallback = await browserHtmlFallback!(uri);
+        if (fallback != null && fallback.html.isNotEmpty) {
+          _preferBrowserSources.add(sourceId);
+          final resolvedUri = Uri.tryParse(fallback.url) ?? uri;
+          _guardResponseHealth(200, fallback.html);
+          return (fallback.html, resolvedUri);
+        }
+      }
+      throw networkError ?? const FormatException('网络连接中断，请稍后重试');
+    }
+
     final htmlText = _decodeResponse(response, charsetName);
     final baseUri = response.request?.url ?? uri;
     final blocked = response.statusCode == 403 ||
@@ -455,6 +502,7 @@ class BookSourceEngine {
     if (blocked && allowFallback && browserHtmlFallback != null) {
       final fallback = await browserHtmlFallback!(uri);
       if (fallback != null && fallback.html.isNotEmpty) {
+        _preferBrowserSources.add(sourceId);
         final resolvedUri = Uri.tryParse(fallback.url) ?? uri;
         _guardResponseHealth(200, fallback.html);
         return (fallback.html, resolvedUri);
@@ -611,6 +659,17 @@ class BookSourceEngine {
   String _readAttrOrText(dom.Element el, String attr) {
     if (attr.isEmpty || attr == 'text') {
       return el.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    }
+    if (attr == 'src') {
+      final direct = (el.attributes['src'] ?? '').trim();
+      final lazy = (el.attributes['data-src'] ??
+              el.attributes['data-original'] ??
+              '')
+          .trim();
+      if (direct.isEmpty || direct.startsWith('data:image')) {
+        return lazy.isNotEmpty ? lazy : direct;
+      }
+      return direct;
     }
     return (el.attributes[attr] ?? '').trim();
   }

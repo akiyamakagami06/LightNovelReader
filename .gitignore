@@ -1,5 +1,6 @@
-# 本项目自带的本地 Flutter SDK（体积大，不上传 Git）
+# 本项目自带的本地 Flutter SDK 与个人签名证书（绝不上传 Git）
 sdk/
+signing/
 
 # Flutter & Dart 构建与缓存产物
 app/.dart_tool/

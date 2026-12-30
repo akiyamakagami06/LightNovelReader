@@ -39,8 +39,28 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Configure permanent release keystore (if secret set)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release.keystore
+            PASS="${ANDROID_KEYSTORE_PASSWORD:-lightnovelreader}"
+            ALIAS="${ANDROID_KEY_ALIAS:-release}"
+            cat > android/key.properties <<EOF
+          storePassword=$PASS
+          keyPassword=$PASS
+          keyAlias=$ALIAS
+          storeFile=release.keystore
+          EOF
+            echo "Using permanent release keystore for overwrite-install support."
+          else
+            echo "ANDROID_KEYSTORE_BASE64 not set; falling back to ephemeral debug keystore."
+          fi
       - run: flutter pub get
-      - run: flutter build apk --release
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: LightNovelReader-android-apk
@@ -60,7 +80,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign
+      - run: flutter build ios --release --no-codesign --build-number=${{ github.run_number }}
       - name: Package unsigned IPA
         run: |
           mkdir -p build/ios/ipa/Payload
