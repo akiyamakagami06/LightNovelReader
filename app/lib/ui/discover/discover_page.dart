@@ -196,157 +196,39 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
   }
 
-  Future<void> _openLoginDialog() async {
+  Future<void> _handleAccountAction() async {
     final source = _selected;
     if (source == null) return;
-    final existingCookie = await widget.engine.getCookie(source.id);
-    if (!mounted) return;
-
-    final userCtrl = TextEditingController();
-    final passCtrl = TextEditingController();
-    final cookieCtrl = TextEditingController(text: existingCookie);
-    var useCookieTab = false;
-    var busy = false;
-    String? statusMsg;
-
-    final changed = await showDialog<bool>(
+    if (!_loggedIn) {
+      await _openBrowserVerify();
+      return;
+    }
+    final action = await showModalBottomSheet<String>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setModal) => AlertDialog(
-          title: Text('${source.name} · 账号登录'),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                FilledButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () {
-                          Navigator.pop(context, false);
-                          _openBrowserVerify();
-                        },
-                  icon: const Icon(Icons.public_rounded),
-                  label: const Text('打开内置浏览器登录 / 过验证（推荐）'),
-                ),
-                const SizedBox(height: 12),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('账号密码')),
-                    ButtonSegment(value: true, label: Text('粘贴 Cookie')),
-                  ],
-                  selected: {useCookieTab},
-                  onSelectionChanged: (s) => setModal(() {
-                    useCookieTab = s.first;
-                    statusMsg = null;
-                  }),
-                ),
-                const SizedBox(height: 14),
-                if (!useCookieTab) ...[
-                  TextField(
-                    controller: userCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '文库用户名',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: passCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: '密码',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                ] else ...[
-                  Text(
-                    '如遇 Cloudflare 验证，可先在手机浏览器登录 www.wenku8.net 后粘贴 Cookie：',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: cookieCtrl,
-                    maxLines: 4,
-                    decoration: const InputDecoration(
-                      hintText: 'jieqiUserInfo=...; PHPSESSID=...',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                ],
-                if (statusMsg != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    statusMsg!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-              ],
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.public_rounded),
+              title: const Text('重新打开内置网页验证 / 登录'),
+              subtitle: const Text('遇到验证码或会话过期时使用，会话仅存手机本地'),
+              onTap: () => Navigator.pop(context, 'reverify'),
             ),
-          ),
-          actions: [
-            if (_loggedIn)
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () async {
-                        await widget.engine.clearCookie(source.id);
-                        if (context.mounted) Navigator.pop(context, true);
-                      },
-                child: const Text('退出登录'),
-              ),
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(context, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      setModal(() {
-                        busy = true;
-                        statusMsg = null;
-                      });
-                      try {
-                        if (useCookieTab) {
-                          await widget.engine.saveCookie(
-                            source.id,
-                            cookieCtrl.text,
-                          );
-                        } else {
-                          await widget.engine.loginWithPassword(
-                            source: source,
-                            username: userCtrl.text,
-                            password: passCtrl.text,
-                          );
-                        }
-                        if (context.mounted) Navigator.pop(context, true);
-                      } catch (e) {
-                        setModal(() {
-                          busy = false;
-                          statusMsg = '$e'.replaceFirst('FormatException: ', '');
-                        });
-                      }
-                    },
-              child: Text(busy ? '处理中…' : (useCookieTab ? '保存 Cookie' : '登录')),
+            ListTile(
+              leading: const Icon(Icons.logout_rounded),
+              title: const Text('退出登录（清除本地会话）'),
+              onTap: () => Navigator.pop(context, 'logout'),
             ),
           ],
         ),
       ),
     );
-
-    userCtrl.dispose();
-    passCtrl.dispose();
-    cookieCtrl.dispose();
-
-    if (changed == true) {
+    if (action == 'reverify') {
+      await _openBrowserVerify();
+    } else if (action == 'logout') {
+      await widget.engine.clearCookie(source.id);
       await _loadSources(autoFetch: true);
     }
   }
@@ -381,14 +263,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
         actions: [
           if (_selected != null)
             TextButton.icon(
-              onPressed: _openLoginDialog,
+              onPressed: _handleAccountAction,
               icon: Icon(
                 _loggedIn
                     ? Icons.verified_user_rounded
                     : Icons.account_circle_outlined,
                 size: 18,
               ),
-              label: Text(_loggedIn ? '已登录' : '账号登录'),
+              label: Text(_loggedIn ? '已登录' : '网页登录'),
             ),
           IconButton(
             tooltip: '刷新',

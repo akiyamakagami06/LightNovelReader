@@ -35,6 +35,7 @@ Future<void> main() async {
       cacheManager: cacheManager,
       sourceEngine: sourceEngine,
       syncManager: syncManager,
+      webFetcher: webFetcher,
     ),
   );
 }
@@ -47,6 +48,7 @@ class LightNovelReaderApp extends StatelessWidget {
     required this.cacheManager,
     required this.sourceEngine,
     required this.syncManager,
+    this.webFetcher,
   });
 
   final AppDatabase db;
@@ -54,6 +56,7 @@ class LightNovelReaderApp extends StatelessWidget {
   final CacheManager cacheManager;
   final BookSourceEngine sourceEngine;
   final SyncManager syncManager;
+  final WebViewHtmlFetcher? webFetcher;
 
   @override
   Widget build(BuildContext context) {
@@ -94,6 +97,7 @@ class LightNovelReaderApp extends StatelessWidget {
         cacheManager: cacheManager,
         sourceEngine: sourceEngine,
         syncManager: syncManager,
+        webFetcher: webFetcher,
       ),
     );
   }

@@ -9,6 +9,7 @@ import '../data/source/book_source_engine.dart';
 import '../data/sync/webdav_sync_service.dart';
 import 'bookshelf/bookshelf_page.dart';
 import 'discover/discover_page.dart';
+import 'discover/webview_html_fetcher.dart';
 import 'settings/settings_page.dart';
 import 'sources/sources_page.dart';
 
@@ -20,6 +21,7 @@ class HomeShell extends StatefulWidget {
     required this.cacheManager,
     required this.sourceEngine,
     required this.syncManager,
+    this.webFetcher,
   });
 
   final AppDatabase db;
@@ -27,6 +29,7 @@ class HomeShell extends StatefulWidget {
   final CacheManager cacheManager;
   final BookSourceEngine sourceEngine;
   final SyncManager syncManager;
+  final WebViewHtmlFetcher? webFetcher;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -91,7 +94,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
     return Scaffold(
       extendBody: true,
-      body: IndexedStack(index: _index, children: pages),
+      body: Stack(
+        children: [
+          IndexedStack(index: _index, children: pages),
+          if (widget.webFetcher != null)
+            Positioned(
+              left: 0,
+              top: 0,
+              child: widget.webFetcher!.buildHostWidget(),
+            ),
+        ],
+      ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: Container(

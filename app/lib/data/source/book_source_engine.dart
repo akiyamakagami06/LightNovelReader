@@ -502,14 +502,14 @@ class BookSourceEngine {
   void _guardResponseHealth(int statusCode, String htmlText) {
     if (_isCloudflareBlocked(statusCode, htmlText)) {
       throw const FormatException(
-        '网站触发了 Cloudflare 防护（403/503）。请先用手机浏览器打开该网站并通过验证，再点右上角账号按钮粘贴 Cookie。',
+        '网站触发了防护验证，请点击下方「内置浏览器验证 / 登录」，在网页中通过验证后即可自动同步。',
       );
     }
     if (htmlText.contains('请先登录') ||
         htmlText.contains('您还没有登录') ||
         (htmlText.contains('login.php') && htmlText.contains('用户登录'))) {
       throw const FormatException(
-        '该页面需要登录轻小说文库账号，请点击右上角「账号登录」按钮登录后刷新。',
+        '该页面需要登录轻小说文库账号，请点击「内置浏览器验证 / 登录」登录后自动刷新。',
       );
     }
     if (statusCode >= 400) {

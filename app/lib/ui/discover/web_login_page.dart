@@ -28,6 +28,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
   late final WebViewController _controller;
   int _progress = 0;
   String _currentUrl = '';
+  bool _completed = false;
 
   @override
   void initState() {
@@ -40,8 +41,10 @@ class _WebLoginPageState extends State<WebLoginPage> {
           onProgress: (p) {
             if (mounted) setState(() => _progress = p);
           },
-          onPageFinished: (url) {
-            if (mounted) setState(() => _currentUrl = url);
+          onPageFinished: (url) async {
+            if (!mounted) return;
+            setState(() => _currentUrl = url);
+            await _checkAutoLoginSuccess(url);
           },
         ),
       )
@@ -57,7 +60,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
     return text.replaceAll(RegExp(r'^"|"$'), '');
   }
 
-  Future<void> _finishAndSync() async {
+  Future<WebLoginResult> _readSession() async {
     var cookie = '';
     var ua = '';
     try {
@@ -74,8 +77,31 @@ class _WebLoginPageState extends State<WebLoginPage> {
       ua = _decodeJsResult(rawUa).trim();
     } catch (_) {}
 
+    return WebLoginResult(cookie: cookie, userAgent: ua);
+  }
+
+  Future<void> _checkAutoLoginSuccess(String url) async {
+    if (_completed) return;
+    final lowerUrl = url.toLowerCase();
+    // Wait until user leaves login.php (or passes Cloudflare and logs in).
+    if (lowerUrl.contains('login.php')) return;
+    final session = await _readSession();
+    if (!mounted || _completed) return;
+    if (session.cookie.contains('jieqiUserInfo=')) {
+      _completed = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('检测到登录成功，已自动同步本地会话')),
+      );
+      Navigator.of(context).pop(session);
+    }
+  }
+
+  Future<void> _finishAndSync() async {
+    if (_completed) return;
+    _completed = true;
+    final session = await _readSession();
     if (!mounted) return;
-    Navigator.of(context).pop(WebLoginResult(cookie: cookie, userAgent: ua));
+    Navigator.of(context).pop(session);
   }
 
   @override
@@ -102,7 +128,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
           ),
           FilledButton(
             onPressed: _finishAndSync,
-            child: const Text('完成并同步'),
+            child: const Text('完成'),
           ),
           const SizedBox(width: 8),
         ],
@@ -116,7 +142,7 @@ class _WebLoginPageState extends State<WebLoginPage> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             color: Theme.of(context).colorScheme.primaryContainer,
             child: Text(
-              '请像平时浏览器一样在下方完成验证或登录；看到网站正常打开后，点右上角「完成并同步」。',
+              '请在下方正常通过验证并登录；登录成功会自动返回（也可随时点右上角「完成」）。会话仅保存在你的手机本地，绝不上传。',
               style: TextStyle(
                 fontSize: 12,
                 color: Theme.of(context).colorScheme.onPrimaryContainer,
