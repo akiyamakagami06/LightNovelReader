@@ -3,6 +3,7 @@ name: Build Android & iOS
 on:
   push:
     branches: ['main', 'master']
+    tags: ['v*']
   workflow_dispatch:
 
 jobs:
@@ -91,3 +92,32 @@ jobs:
         with:
           name: LightNovelReader-ios-unsigned-ipa
           path: app/build/ios/ipa/LightNovelReader-ios-unsigned.ipa
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-android, build-ios-unsigned]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LightNovelReader-android-apk
+          path: release-assets/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: LightNovelReader-ios-unsigned-ipa
+          path: release-assets/ios
+      - name: Rename release packages
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p release-assets/out
+          cp release-assets/android/app-release.apk "release-assets/out/LightNovelReader-${TAG}-android.apk"
+          cp release-assets/ios/LightNovelReader-ios-unsigned.ipa "release-assets/out/LightNovelReader-${TAG}-ios-unsigned.ipa"
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/out/*.apk
+            release-assets/out/*.ipa
