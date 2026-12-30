@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
 import '../../data/source/wenku_native_service.dart';
-import 'web_action_page.dart';
 
 class ReviewsPage extends StatefulWidget {
   const ReviewsPage({
@@ -60,12 +59,102 @@ class _ReviewsPageState extends State<ReviewsPage> {
     }
   }
 
-  void _openWebReviewPage(String url, String title) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => WebActionPage(title: title, url: url),
+  Future<void> _openNativePostReviewSheet() async {
+    final titleCtrl = TextEditingController();
+    final contentCtrl = TextEditingController();
+    var submitting = false;
+    String? errText;
+
+    final posted = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            0,
+            20,
+            MediaQuery.of(context).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '发表书评 · ${widget.bookTitle}',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: titleCtrl,
+                decoration: const InputDecoration(
+                  labelText: '书评标题',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: contentCtrl,
+                maxLines: 5,
+                decoration: const InputDecoration(
+                  labelText: '书评内容',
+                  border: OutlineInputBorder(),
+                  alignLabelWithHint: true,
+                ),
+              ),
+              if (errText != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errText!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setModal(() {
+                          submitting = true;
+                          errText = null;
+                        });
+                        try {
+                          final msg = await WenkuNativeService(widget.engine)
+                              .postReview(
+                                source: widget.source,
+                                aid: widget.aid,
+                                title: titleCtrl.text,
+                                content: contentCtrl.text,
+                              );
+                          if (context.mounted) Navigator.pop(context, msg);
+                        } catch (e) {
+                          setModal(() {
+                            submitting = false;
+                            errText = '$e'.replaceFirst('FormatException: ', '');
+                          });
+                        }
+                      },
+                child: Text(submitting ? '正在提交…' : '发布书评'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
+    titleCtrl.dispose();
+    contentCtrl.dispose();
+
+    if (posted != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(posted)));
+      await _load(page: 1);
+    }
   }
 
   void _openNativeThread(WenkuReviewItem item) {
@@ -82,16 +171,12 @@ class _ReviewsPageState extends State<ReviewsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final base = widget.source.baseUrl.replaceAll(RegExp(r'/+$'), '');
-    final webReviewsUrl = '$base/modules/article/reviews.php?aid=${widget.aid}';
-
     return Scaffold(
       appBar: AppBar(
         title: Text('${widget.bookTitle} · 书评'),
         actions: [
           TextButton.icon(
-            onPressed: () =>
-                _openWebReviewPage(webReviewsUrl, '${widget.bookTitle} · 发表书评'),
+            onPressed: _openNativePostReviewSheet,
             icon: const Icon(Icons.edit_outlined, size: 18),
             label: const Text('发书评'),
           ),
@@ -198,7 +283,7 @@ class _ReviewDetailPageState extends State<ReviewDetailPage> {
       if (!mounted) return;
       setState(() {
         _posts = posts;
-        if (posts.isEmpty) _error = '未能解析出书评正文，可点击右上角查看原页';
+        if (posts.isEmpty) _error = '未能解析出书评正文，请稍后重试';
       });
     } catch (e) {
       if (!mounted) return;
@@ -208,25 +293,108 @@ class _ReviewDetailPageState extends State<ReviewDetailPage> {
     }
   }
 
+  Future<void> _openNativeReplySheet() async {
+    final contentCtrl = TextEditingController();
+    var submitting = false;
+    String? errText;
+
+    final replied = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            0,
+            20,
+            MediaQuery.of(context).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '回复书评',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: contentCtrl,
+                maxLines: 4,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: '写下你的回复内容…',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (errText != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  errText!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        setModal(() {
+                          submitting = true;
+                          errText = null;
+                        });
+                        try {
+                          final msg = await WenkuNativeService(widget.engine)
+                              .postReviewReply(
+                                source: widget.source,
+                                threadUrl: widget.item.url,
+                                content: contentCtrl.text,
+                              );
+                          if (context.mounted) Navigator.pop(context, msg);
+                        } catch (e) {
+                          setModal(() {
+                            submitting = false;
+                            errText = '$e'.replaceFirst('FormatException: ', '');
+                          });
+                        }
+                      },
+                child: Text(submitting ? '正在发送…' : '发送回复'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    contentCtrl.dispose();
+
+    if (replied != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(replied)));
+      await _load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          widget.item.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           TextButton.icon(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (context) => WebActionPage(
-                  title: '${widget.item.title} · 回复',
-                  url: widget.item.url,
-                ),
-              ),
-            ),
+            onPressed: _openNativeReplySheet,
             icon: const Icon(Icons.reply_rounded, size: 18),
-            label: const Text('去回复'),
+            label: const Text('回复'),
           ),
         ],
       ),

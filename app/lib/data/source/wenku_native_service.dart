@@ -136,6 +136,68 @@ class WenkuNativeService {
     return _extractNoticeMessage(html, fallback: '已提交云端收藏请求');
   }
 
+  /// Native daily active check-in: refreshes Wenku8 user page and reports
+  /// current score/experience/daily votes without jumping to a web page.
+  Future<({WenkuProfile profile, String message})> dailyCheckIn(
+    BookSource source,
+  ) async {
+    final profile = await fetchProfile(source);
+    final detail = [
+      if (profile.score.isNotEmpty) '${profile.score} 积分',
+      if (profile.experience.isNotEmpty) '${profile.experience} 经验',
+      if (profile.dailyVotes.isNotEmpty) '每日推荐 ${profile.dailyVotes} 次',
+    ].join(' · ');
+    return (
+      profile: profile,
+      message: detail.isNotEmpty ? '今日打卡完成！当前 $detail' : '今日活跃打卡完成',
+    );
+  }
+
+  /// Native review posting (stays inside App, no webview jump).
+  Future<String> postReview({
+    required BookSource source,
+    required int aid,
+    required String title,
+    required String content,
+  }) async {
+    final cleanTitle = title.trim();
+    final cleanContent = content.trim();
+    if (cleanTitle.isEmpty || cleanContent.isEmpty) {
+      throw const FormatException('书评标题和正文不能为空');
+    }
+    final base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final uri = Uri.parse('$base/modules/article/reviews.php?aid=$aid');
+    final html = await engine.postFormForSource(source, uri, {
+      'ptitle': cleanTitle,
+      'pcontent': cleanContent,
+      'action': 'newpost',
+      'Submit': '发表书评',
+    });
+    return _extractNoticeMessage(html, fallback: '书评已提交');
+  }
+
+  /// Native reply to an existing review thread (stays inside App, no webview jump).
+  Future<String> postReviewReply({
+    required BookSource source,
+    required String threadUrl,
+    required String content,
+  }) async {
+    final cleanContent = content.trim();
+    if (cleanContent.isEmpty) {
+      throw const FormatException('回复内容不能为空');
+    }
+    final html = await engine.postFormForSource(
+      source,
+      Uri.parse(threadUrl),
+      {
+        'pcontent': cleanContent,
+        'action': 'newpost',
+        'Submit': '发表回复',
+      },
+    );
+    return _extractNoticeMessage(html, fallback: '回复已提交');
+  }
+
   Future<List<WenkuReviewItem>> fetchReviews(
     BookSource source,
     int aid, {

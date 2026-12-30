@@ -230,11 +230,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                         const SizedBox(height: 16),
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '当前已用：${CacheManager.formatBytes(_usedBytes)}（$_fileCount 个文件）',
+                            Expanded(
+                              child: Text(
+                                '当前已用：${CacheManager.formatBytes(_usedBytes)}（$_fileCount 个文件）',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Text('上限：$currentMb MB'),
                           ],
                         ),

@@ -358,6 +358,34 @@ class BookSourceEngine {
     );
   }
 
+  /// Public form-POST helper for native interactive features (posting reviews / replies).
+  Future<String> postFormForSource(
+    BookSource source,
+    Uri uri,
+    Map<String, String> fields,
+  ) async {
+    final rule = BookSourceRule.fromJsonString(source.ruleJson);
+    final encodedBody = fields.entries
+        .map(
+          (e) =>
+              '${Uri.encodeQueryComponent(e.key)}=${_encodeQueryKeyword(e.value, rule.charset)}',
+        )
+        .join('&');
+    final (html, _) = await _fetchHtmlResilient(
+      uri: uri,
+      sourceId: source.id,
+      method: 'POST',
+      headers: {
+        ...rule.headers,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: encodedBody,
+      charsetName: rule.charset,
+      allowFallback: false,
+    );
+    return html;
+  }
+
   /// Syncs the user's cloud bookshelf from a logged-in source (e.g. Wenku8 `bookcase.php`)
   /// into the local SQLite shelf without overwriting existing reading progress.
   Future<int> syncRemoteShelf(BookSource source) async {

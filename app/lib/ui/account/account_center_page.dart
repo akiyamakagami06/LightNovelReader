@@ -102,6 +102,28 @@ class _AccountCenterPageState extends State<AccountCenterPage> {
     }
   }
 
+  Future<void> _dailyCheckIn(BookSource source) async {
+    setState(() {
+      _loadingProfile = true;
+      _statusMsg = null;
+    });
+    try {
+      final res = await WenkuNativeService(widget.engine).dailyCheckIn(source);
+      if (!mounted) return;
+      setState(() {
+        _wenkuProfile = res.profile;
+        _statusMsg = res.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _statusMsg = '打卡失败：${'$e'.replaceFirst('FormatException: ', '')}';
+      });
+    } finally {
+      if (mounted) setState(() => _loadingProfile = false);
+    }
+  }
+
   Future<void> _openWebLogin(BookSource source) async {
     final rule = BookSourceRule.fromJsonString(source.ruleJson);
     final startUrl = rule.loginUrl.isNotEmpty
@@ -281,6 +303,16 @@ class _AccountCenterPageState extends State<AccountCenterPage> {
                               spacing: 10,
                               runSpacing: 8,
                               children: [
+                                FilledButton.icon(
+                                  onPressed: _loadingProfile
+                                      ? null
+                                      : () => _dailyCheckIn(selected),
+                                  icon: const Icon(
+                                    Icons.event_available_rounded,
+                                    size: 18,
+                                  ),
+                                  label: const Text('每日签到'),
+                                ),
                                 OutlinedButton.icon(
                                   onPressed: _loadingProfile
                                       ? null
@@ -291,7 +323,7 @@ class _AccountCenterPageState extends State<AccountCenterPage> {
                                 FilledButton.tonalIcon(
                                   onPressed: () => _openWebLogin(selected),
                                   icon: const Icon(Icons.public_rounded, size: 18),
-                                  label: const Text('重新验证登录'),
+                                  label: const Text('重新验证'),
                                 ),
                               ],
                             ),
