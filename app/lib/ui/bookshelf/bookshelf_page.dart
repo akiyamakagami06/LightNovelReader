@@ -8,6 +8,7 @@ import '../../data/source/book_source_engine.dart';
 import '../../data/sync/webdav_sync_service.dart';
 import '../reader/reader_page.dart';
 import '../widgets/book_cover_image.dart';
+import 'book_detail_page.dart';
 import 'spine_3d_shelf.dart';
 
 enum ShelfViewMode { spine3d, grid, list }
@@ -165,6 +166,20 @@ class _BookshelfPageState extends State<BookshelfPage> {
     }
   }
 
+  Future<void> _openBookDetail(ShelfBookItem item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => BookDetailPage(
+          db: widget.db,
+          book: item.book,
+          sourceEngine: widget.sourceEngine,
+          syncManager: widget.syncManager,
+        ),
+      ),
+    );
+    await _reload();
+  }
+
   Future<void> _openBook(ShelfBookItem item) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -231,6 +246,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                         child: Spine3DShelf(
                           items: _items,
                           onOpen: _openBook,
+                          onOpenDetail: _openBookDetail,
                           onDelete: _confirmDelete,
                           sourceEngine: widget.sourceEngine,
                         ),
@@ -337,7 +353,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 final item = _items[index];
                 return InkWell(
                   borderRadius: BorderRadius.circular(12),
-                  onTap: () => _openBook(item),
+                  onTap: () => _openBookDetail(item),
                   onLongPress: () => _confirmDelete(item),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -412,7 +428,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
             icon: const Icon(Icons.delete_outline_rounded),
             onPressed: () => _confirmDelete(item),
           ),
-          onTap: () => _openBook(item),
+          onTap: () => _openBookDetail(item),
         );
       },
     );

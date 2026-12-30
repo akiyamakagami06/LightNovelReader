@@ -167,4 +167,54 @@ void main() {
     await engine.clearCookie('wenku8_web');
     expect(await engine.hasCookie('wenku8_web'), isFalse);
   });
+
+  test('Wenku8 source is always ordered first and fetchReviewThread parses replies', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    final cacheDir = await Directory.systemTemp.createTemp('lnr_thread_');
+    addTearDown(() async {
+      await db.close();
+      if (await cacheDir.exists()) await cacheDir.delete(recursive: true);
+    });
+
+    await BuiltinBookSources.seedIfEmpty(db);
+    final sources = await db.getBookSources();
+    expect(sources.first.id, 'wenku8_web');
+
+    final cacheManager = CacheManager(
+      db: db,
+      cacheRootProvider: () async => cacheDir,
+    );
+    final mockClient = MockClient((request) async {
+      const html = '''
+      <html><body><table>
+        <tr>
+          <td>酷儿加冰<br/>普通会员<br/>加入日期: 2010-02-13<br/>经验: 5498<br/>积分: 5498</td>
+          <td>发表于 2026-11-04 19:15:31<br/>第一卷整理版非常好读。</td>
+        </tr>
+        <tr>
+          <td>读者乙<br/>普通会员<br/>加入日期: 2024-05-01<br/>经验: 120<br/>积分: 120</td>
+          <td>发表于 2026-11-05 08:20:00<br/>感谢分享！</td>
+        </tr>
+      </table></body></html>''';
+      return http.Response.bytes(gbk.encode(html), 200);
+    });
+
+    final engine = BookSourceEngine(
+      db: db,
+      cacheManager: cacheManager,
+      client: mockClient,
+    );
+    final posts = await WenkuNativeService(engine).fetchReviewThread(
+      sources.first,
+      'https://www.wenku8.net/modules/article/reviewshow.php?rid=101',
+    );
+    expect(posts.length, 2);
+    expect(posts[0].author, '酷儿加冰');
+    expect(posts[0].content, contains('第一卷整理版非常好读。'));
+    expect(posts[1].floor, 2);
+    expect(posts[1].content, contains('感谢分享！'));
+  });
 }

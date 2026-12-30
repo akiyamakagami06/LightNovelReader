@@ -262,6 +262,19 @@ class _AccountCenterPageState extends State<AccountCenterPage> {
                                 ].join(' · '),
                                 style: Theme.of(context).textTheme.bodyMedium,
                               ),
+                              if (_wenkuProfile!.maxShelf.isNotEmpty ||
+                                  _wenkuProfile!.dailyVotes.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  [
+                                    if (_wenkuProfile!.maxShelf.isNotEmpty)
+                                      '云书架上限：${_wenkuProfile!.maxShelf}',
+                                    if (_wenkuProfile!.dailyVotes.isNotEmpty)
+                                      '每日推荐：${_wenkuProfile!.dailyVotes} 次',
+                                  ].join(' · '),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
                               const SizedBox(height: 12),
                             ],
                             Wrap(

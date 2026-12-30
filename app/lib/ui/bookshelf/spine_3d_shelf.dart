@@ -13,12 +13,14 @@ class Spine3DShelf extends StatefulWidget {
     super.key,
     required this.items,
     required this.onOpen,
+    required this.onOpenDetail,
     required this.onDelete,
     this.sourceEngine,
   });
 
   final List<ShelfBookItem> items;
   final ValueChanged<ShelfBookItem> onOpen;
+  final ValueChanged<ShelfBookItem> onOpenDetail;
   final ValueChanged<ShelfBookItem> onDelete;
   final BookSourceEngine? sourceEngine;
 
@@ -79,7 +81,7 @@ class _Spine3DShelfState extends State<Spine3DShelf> {
                   child: GestureDetector(
                     onTap: () {
                       if (index == activeIndex) {
-                        widget.onOpen(item);
+                        widget.onOpenDetail(item);
                       } else {
                         _controller.animateToPage(
                           index,
@@ -252,6 +254,12 @@ class _Spine3DShelfState extends State<Spine3DShelf> {
                       ),
                     ),
                     const SizedBox(width: 8),
+                    IconButton.outlined(
+                      tooltip: '图书详情',
+                      onPressed: () => widget.onOpenDetail(active),
+                      icon: const Icon(Icons.info_outline_rounded),
+                    ),
+                    const SizedBox(width: 4),
                     IconButton.outlined(
                       tooltip: '移出书架',
                       onPressed: () => widget.onDelete(active),

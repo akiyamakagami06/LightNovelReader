@@ -16,18 +16,7 @@ class BuiltinBookSources {
     },
     loginUrl: 'https://www.wenku8.net/login.php?do=submit',
     shelfUrl: 'https://www.wenku8.net/modules/article/bookcase.php',
-    accountActions: [
-      SourceAction(
-        label: '每日签到 / 领积分',
-        url: 'https://www.wenku8.net/userdetail.php',
-        icon: 'checkin',
-      ),
-      SourceAction(
-        label: '官网云书架管理',
-        url: 'https://www.wenku8.net/modules/article/bookcase.php',
-        icon: 'shelf',
-      ),
-    ],
+    accountActions: [],
     bookActions: [
       SourceAction(
         label: '书评区',
@@ -179,9 +168,12 @@ class BuiltinBookSources {
     } else {
       try {
         final parsed = BookSourceRule.fromJsonString(oldWenku.ruleJson);
-        if (parsed.accountActions.isEmpty ||
-            parsed.bookActions.isEmpty ||
-            parsed.shelfUrl.isEmpty) {
+        final hasLegacyCheckinWebAction = parsed.accountActions.any(
+          (a) => a.url.contains('userdetail.php'),
+        );
+        if (parsed.bookActions.isEmpty ||
+            parsed.shelfUrl.isEmpty ||
+            hasLegacyCheckinWebAction) {
           await db.upsertBookSource(toBookSource(wenku8WebTemplate));
         }
       } catch (_) {}

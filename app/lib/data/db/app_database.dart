@@ -324,7 +324,10 @@ class AppDatabase {
   }
 
   Future<List<BookSource>> getBookSources() async {
-    final rows = await _db.query('book_sources', orderBy: 'updated_at DESC');
+    final rows = await _db.query(
+      'book_sources',
+      orderBy: "CASE WHEN id = 'wenku8_web' THEN 0 ELSE 1 END ASC, updated_at DESC",
+    );
     return rows.map(BookSource.fromMap).toList();
   }
 

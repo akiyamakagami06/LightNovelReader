@@ -31,8 +31,9 @@ void main() {
     final wenku = sources.firstWhere((s) => s.id == 'wenku8_web');
     final reparsed = BookSourceRule.fromJsonString(wenku.ruleJson);
     expect(reparsed.charset, 'gbk');
-    expect(reparsed.accountActions, isNotEmpty);
     expect(reparsed.bookActions.length, 4);
+    final linovel = sources.firstWhere((s) => s.id == 'linovel_web');
+    expect(BookSourceRule.fromJsonString(linovel.ruleJson).accountActions, isNotEmpty);
     expect(
       reparsed.bookActions.first.resolveUrl(
         bookUrl: 'https://www.wenku8.net/book/3835.htm',

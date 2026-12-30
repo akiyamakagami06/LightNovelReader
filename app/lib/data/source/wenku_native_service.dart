@@ -10,6 +10,8 @@ class WenkuProfile {
     this.rank = '',
     this.score = '',
     this.experience = '',
+    this.maxShelf = '',
+    this.dailyVotes = '',
   });
 
   final String uid;
@@ -17,6 +19,8 @@ class WenkuProfile {
   final String rank;
   final String score;
   final String experience;
+  final String maxShelf;
+  final String dailyVotes;
 }
 
 class WenkuReviewItem {
@@ -35,7 +39,21 @@ class WenkuReviewItem {
   final String url;
 }
 
-/// Native in-app service for Wenku8 (account profile, vote, cloud favorite, reviews)
+class WenkuReviewPost {
+  const WenkuReviewPost({
+    required this.author,
+    required this.content,
+    this.time = '',
+    this.floor = 1,
+  });
+
+  final String author;
+  final String content;
+  final String time;
+  final int floor;
+}
+
+/// Native in-app service for Wenku8 (account profile, vote, cloud favorite, reviews & replies)
 /// reusing [BookSourceEngine]'s resilient Cookie + WebView transport.
 class WenkuNativeService {
   const WenkuNativeService(this.engine);
@@ -52,7 +70,9 @@ class WenkuNativeService {
   }
 
   Future<WenkuProfile> fetchProfile(BookSource source) async {
-    final uri = Uri.parse('${source.baseUrl.replaceAll(RegExp(r'/+$'), '')}/userdetail.php');
+    final uri = Uri.parse(
+      '${source.baseUrl.replaceAll(RegExp(r'/+$'), '')}/userdetail.php',
+    );
     final (html, _) = await engine.fetchHtmlForSource(source, uri);
     final doc = html_parser.parse(html);
 
@@ -61,6 +81,8 @@ class WenkuNativeService {
     String rank = '';
     String score = '';
     String experience = '';
+    String maxShelf = '';
+    String dailyVotes = '';
 
     for (final row in doc.querySelectorAll('tr')) {
       final cells = row.querySelectorAll('td');
@@ -72,12 +94,16 @@ class WenkuNativeService {
         uid = val;
       } else if (key.contains('用户名') || key.contains('账号')) {
         username = val;
-      } else if (key.contains('等级') || key.contains('头衔')) {
+      } else if (key.contains('头衔') || (key.contains('等级') && rank.isEmpty)) {
         rank = val;
       } else if (key.contains('现有积分') || key.contains('积分')) {
         score = val;
       } else if (key.contains('经验')) {
         experience = val;
+      } else if (key.contains('书架最大收藏量')) {
+        maxShelf = val;
+      } else if (key.contains('每天允许推荐次数')) {
+        dailyVotes = val;
       }
     }
 
@@ -91,6 +117,8 @@ class WenkuNativeService {
       rank: rank,
       score: score,
       experience: experience,
+      maxShelf: maxShelf,
+      dailyVotes: dailyVotes,
     );
   }
 
@@ -144,6 +172,77 @@ class WenkuNativeService {
       );
     }
     return items;
+  }
+
+  /// Parses `reviewshow.php?rid=...` into clean native thread posts (main post + replies).
+  Future<List<WenkuReviewPost>> fetchReviewThread(
+    BookSource source,
+    String threadUrl,
+  ) async {
+    final (html, _) = await engine.fetchHtmlForSource(
+      source,
+      Uri.parse(threadUrl),
+    );
+    final doc = html_parser.parse(html);
+    for (final el in doc.querySelectorAll('script, style')) {
+      el.remove();
+    }
+
+    final posts = <WenkuReviewPost>[];
+    final timeRegex = RegExp(r'\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}');
+
+    // Each post in Wenku8 reviewshow.php sits in a 2-column table row:
+    // left cell = user info (name, rank, join date, exp, score), right cell = body + time.
+    for (final row in doc.querySelectorAll('table tr')) {
+      final cells = row.children.where((c) => c.localName == 'td').toList();
+      if (cells.length != 2) continue;
+
+      final leftRaw = cells[0].innerHtml
+          .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+          .replaceAll(RegExp(r'</p>|</div>', caseSensitive: false), '\n');
+      final leftText = html_parser.parseFragment(leftRaw).text ?? '';
+      final rightCell = cells[1];
+      if (!leftText.contains('加入日期') && !leftText.contains('经验')) continue;
+
+      final authorLine = leftText
+          .split(RegExp(r'[\r\n]+'))
+          .map((s) => s.trim())
+          .firstWhere(
+            (s) =>
+                s.isNotEmpty &&
+                !s.contains('加入日期') &&
+                !s.contains('普通会员') &&
+                !s.contains('经验') &&
+                !s.contains('积分') &&
+                !s.contains('发送消息'),
+            orElse: () => '匿名读者',
+          );
+
+      final rightRaw = rightCell.innerHtml
+          .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+          .replaceAll(RegExp(r'</p>|</div>', caseSensitive: false), '\n');
+      final rightText = html_parser.parseFragment(rightRaw).text ?? '';
+      final timeMatch = timeRegex.firstMatch(rightText);
+      final time = timeMatch?.group(0) ?? '';
+
+      final cleanedLines = rightText
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty && !l.startsWith('发表于') && l != time)
+          .toList();
+      final body = cleanedLines.join('\n').trim();
+      if (body.isEmpty) continue;
+
+      posts.add(
+        WenkuReviewPost(
+          author: authorLine,
+          content: body,
+          time: time,
+          floor: posts.length + 1,
+        ),
+      );
+    }
+    return posts;
   }
 
   String _extractNoticeMessage(String html, {required String fallback}) {
