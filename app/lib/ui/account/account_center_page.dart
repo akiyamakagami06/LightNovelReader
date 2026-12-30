@@ -192,7 +192,16 @@ class _AccountCenterPageState extends State<AccountCenterPage> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('书源账号中心')),
+      appBar: AppBar(
+        title: const Text(
+          '书源账号中心',
+          style: TextStyle(
+            fontFamily: 'SourceHanSerif',
+            fontSize: 21,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
       body: _sources.isEmpty
           ? const Center(child: Text('暂无已启用的书源'))
           : ListView(

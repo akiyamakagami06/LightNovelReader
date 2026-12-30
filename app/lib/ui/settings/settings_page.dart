@@ -9,6 +9,7 @@ import '../reader/chinese_converter.dart';
 import '../reader/font_manager.dart';
 import '../reader/reader_preferences.dart';
 import '../theme/app_theme.dart';
+import '../widgets/editorial_widgets.dart';
 import 'font_settings_page.dart';
 import 'performance_effects_page.dart';
 import 'theme_appearance_page.dart';
@@ -30,26 +31,10 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         centerTitle: true,
-        title: Column(
-          children: [
-            const Text(
-              '设置',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-            Text(
-              'SYSTEM / PREFERENCES',
-              style: TextStyle(
-                fontSize: 10,
-                letterSpacing: 1.4,
-                color: cs.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
+        title: const SerifPageTitle('设置', fontSize: 20),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),

@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/db/app_database.dart';
+import '../widgets/editorial_widgets.dart';
 import 'haptics_service.dart';
 
 /// Full "性能与动效" page: refresh-rate preference, low-performance mode,
@@ -56,22 +57,7 @@ class _PerformanceEffectsPageState extends State<PerformanceEffectsPage> {
     return Scaffold(
       appBar: AppBar(
         centerTitle: true,
-        title: Column(
-          children: [
-            const Text(
-              '性能与动效',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-            Text(
-              'SYSTEM / EFFECTS',
-              style: TextStyle(
-                fontSize: 10,
-                letterSpacing: 1.4,
-                color: cs.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
+        title: const SerifPageTitle('性能与动效', fontSize: 20),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())

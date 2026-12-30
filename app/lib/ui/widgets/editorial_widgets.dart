@@ -18,8 +18,43 @@ String cleanBookAuthor(String rawAuthor, [String bookTitle = '']) {
   return cleaned;
 }
 
-/// Editorial numbered section divider:
-/// `01 / TONAL PALETTE ———————— ▪`
+/// Consistent original Serif AppBar title with Monet accent dot across all pages.
+class SerifPageTitle extends StatelessWidget {
+  const SerifPageTitle(this.title, {super.key, this.fontSize = 21});
+
+  final String title;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: cs.primary,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 9),
+        Text(
+          title,
+          style: TextStyle(
+            fontFamily: 'SourceHanSerif',
+            fontSize: fontSize,
+            fontWeight: FontWeight.w700,
+            color: cs.onSurface,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Original Kinfolk-inspired Serif section header with subtle accent bar & hairline.
 class EditorialSectionHeader extends StatelessWidget {
   const EditorialSectionHeader({
     super.key,
@@ -42,45 +77,35 @@ class EditorialSectionHeader extends StatelessWidget {
       children: [
         Row(
           children: [
-            Text(
-              '$index / $englishLabel',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.6,
-                color: cs.onSurfaceVariant.withValues(alpha: 0.82),
+            Container(
+              width: 3,
+              height: 16,
+              decoration: BoxDecoration(
+                color: cs.primary,
+                borderRadius: BorderRadius.circular(99),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 9),
+            Text(
+              title,
+              style: TextStyle(
+                fontFamily: 'SourceHanSerif',
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: cs.onSurface,
+              ),
+            ),
+            const SizedBox(width: 12),
             Expanded(
               child: Container(
-                height: 0.8,
-                color: cs.outlineVariant.withValues(alpha: 0.75),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              width: 4,
-              height: 4,
-              decoration: BoxDecoration(
-                color: cs.onSurface.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(1),
+                height: 0.7,
+                color: cs.outlineVariant.withValues(alpha: 0.65),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.2,
-            color: cs.onSurface,
-          ),
-        ),
         if (subtitle != null && subtitle!.isNotEmpty) ...[
-          const SizedBox(height: 4),
+          const SizedBox(height: 5),
           Text(
             subtitle!,
             style: TextStyle(

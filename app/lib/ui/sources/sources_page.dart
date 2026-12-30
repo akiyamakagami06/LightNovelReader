@@ -141,7 +141,14 @@ class _SourcesPageState extends State<SourcesPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('书源'),
+        title: const Text(
+          '书源管理',
+          style: TextStyle(
+            fontFamily: 'SourceHanSerif',
+            fontSize: 21,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         actions: [
           IconButton(
             tooltip: '恢复默认文库模板',

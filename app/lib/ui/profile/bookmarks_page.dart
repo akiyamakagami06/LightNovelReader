@@ -71,7 +71,16 @@ class _BookmarksPageState extends State<BookmarksPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('我的书签')),
+      appBar: AppBar(
+        title: const Text(
+          '我的书签',
+          style: TextStyle(
+            fontFamily: 'SourceHanSerif',
+            fontSize: 21,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _items.isEmpty

@@ -101,7 +101,16 @@ class _ReadingStatsPageState extends State<ReadingStatsPage> {
     final recent = _shelfItems.where((e) => e.progress != null).take(20).toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('阅读统计')),
+      appBar: AppBar(
+        title: const Text(
+          '阅读统计',
+          style: TextStyle(
+            fontFamily: 'SourceHanSerif',
+            fontSize: 21,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(

@@ -128,22 +128,7 @@ class _ThemeAppearancePageState extends State<ThemeAppearancePage> {
               child: EditorialBackButton(),
             ),
             centerTitle: true,
-            title: Column(
-              children: [
-                const Text(
-                  '主题配色',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                ),
-                Text(
-                  'APPEARANCE / MONET',
-                  style: TextStyle(
-                    fontSize: 10,
-                    letterSpacing: 1.5,
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+            title: const SerifPageTitle('主题配色', fontSize: 20),
           ),
           body: EditorialGridBackground(
             child: ListView(
