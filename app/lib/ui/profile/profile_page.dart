@@ -7,6 +7,8 @@ import '../../data/sync/webdav_sync_service.dart';
 import '../account/account_center_page.dart';
 import '../settings/settings_page.dart';
 import '../sources/sources_page.dart';
+import 'bookmarks_page.dart';
+import 'reading_stats_page.dart';
 
 /// "我的" tab: clean personal archive hub housing Account Center, Book Sources,
 /// categorized Settings, and About info.
@@ -123,6 +125,56 @@ class _ProfilePageState extends State<ProfilePage> {
                 );
                 await _checkLoginStatus();
               },
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 8,
+              ),
+              leading: const Icon(Icons.bar_chart_rounded, size: 26),
+              title: const Text(
+                '统计',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: const Text('藏书统计、最近阅读记录与续读入口'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => ReadingStatsPage(
+                    db: widget.db,
+                    sourceEngine: widget.sourceEngine,
+                    syncManager: widget.syncManager,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 18,
+                vertical: 8,
+              ),
+              leading: const Icon(Icons.bookmark_border_rounded, size: 26),
+              title: const Text(
+                '书签',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: const Text('集中查看所有收藏的阅读位置，点击直达'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => BookmarksPage(
+                    db: widget.db,
+                    sourceEngine: widget.sourceEngine,
+                    syncManager: widget.syncManager,
+                  ),
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 12),

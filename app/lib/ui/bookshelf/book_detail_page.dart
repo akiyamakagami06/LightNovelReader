@@ -8,8 +8,10 @@ import '../../data/source/wenku_native_service.dart';
 import '../../data/sync/webdav_sync_service.dart';
 import '../discover/reviews_page.dart';
 import '../discover/web_action_page.dart';
+import '../reader/book_search_page.dart';
 import '../reader/reader_page.dart';
 import '../widgets/book_cover_image.dart';
+import 'volume_cache_sheet.dart';
 
 /// Unified native Book Detail page for BOTH local books (TXT/EPUB)
 /// and online books (opened from either Bookshelf or Discover).
@@ -279,6 +281,46 @@ class _BookDetailPageState extends State<BookDetailPage> {
       appBar: AppBar(
         title: const Text('图书详情'),
         actions: [
+          if (book != null && _chapters.isNotEmpty)
+            IconButton(
+              tooltip: '书内搜索',
+              icon: const Icon(Icons.search_rounded),
+              onPressed: () async {
+                final targetChapter = await Navigator.of(context).push<int>(
+                  MaterialPageRoute<int>(
+                    builder: (context) => BookSearchPage(
+                      book: book,
+                      chapters: _chapters,
+                      cacheManager: widget.sourceEngine?.cacheManager,
+                    ),
+                  ),
+                );
+                if (targetChapter != null && mounted) {
+                  await _openReader(chapterIndex: targetChapter);
+                }
+              },
+            ),
+          if (book != null &&
+              !book.isLocal &&
+              widget.sourceEngine != null &&
+              _chapters.isNotEmpty)
+            IconButton(
+              tooltip: '按卷离线预缓存',
+              icon: const Icon(Icons.download_for_offline_outlined),
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                showDragHandle: true,
+                builder: (context) => SizedBox(
+                  height: MediaQuery.of(context).size.height * 0.68,
+                  child: VolumeCacheSheet(
+                    book: book,
+                    chapters: _chapters,
+                    sourceEngine: widget.sourceEngine!,
+                  ),
+                ),
+              ),
+            ),
           if (book != null && !book.isLocal && _source != null)
             IconButton(
               tooltip: '刷新目录与简介',

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/db/app_database.dart';
+import 'chinese_converter.dart';
 
 enum ReaderThemePreset {
   milkWhite(
@@ -83,6 +84,7 @@ class ReaderSettings {
     this.pageTurnMode = ReaderPageTurnMode.scroll,
     this.firstLineIndent = true,
     this.tapToTurnPage = true,
+    this.chineseConvert = ChineseConvertMode.none,
   });
 
   final double fontSize;
@@ -94,6 +96,7 @@ class ReaderSettings {
   final ReaderPageTurnMode pageTurnMode;
   final bool firstLineIndent;
   final bool tapToTurnPage;
+  final ChineseConvertMode chineseConvert;
 
   /// Resolves [fontFamilyId] into a Flutter `TextStyle.fontFamily` value.
   /// Returns `null` for the system default font.
@@ -112,6 +115,7 @@ class ReaderSettings {
     ReaderPageTurnMode? pageTurnMode,
     bool? firstLineIndent,
     bool? tapToTurnPage,
+    ChineseConvertMode? chineseConvert,
   }) => ReaderSettings(
     fontSize: fontSize ?? this.fontSize,
     lineHeight: lineHeight ?? this.lineHeight,
@@ -122,6 +126,7 @@ class ReaderSettings {
     pageTurnMode: pageTurnMode ?? this.pageTurnMode,
     firstLineIndent: firstLineIndent ?? this.firstLineIndent,
     tapToTurnPage: tapToTurnPage ?? this.tapToTurnPage,
+    chineseConvert: chineseConvert ?? this.chineseConvert,
   );
 
   static Future<ReaderSettings> load(AppDatabase db) async {
@@ -140,6 +145,7 @@ class ReaderSettings {
     final pageTurnId = await db.getSetting('reader.pageTurnMode');
     final indentRaw = await db.getSetting('reader.firstLineIndent');
     final tapRaw = await db.getSetting('reader.tapToTurnPage');
+    final zhRaw = await db.getSetting('reader.chineseConvert');
 
     return ReaderSettings(
       fontSize: (font ?? 18.0).clamp(14.0, 28.0),
@@ -153,6 +159,7 @@ class ReaderSettings {
       pageTurnMode: ReaderPageTurnMode.fromId(pageTurnId),
       firstLineIndent: indentRaw == null || indentRaw == 'true',
       tapToTurnPage: tapRaw == null || tapRaw == 'true',
+      chineseConvert: ChineseConvertMode.fromId(zhRaw),
     );
   }
 
@@ -172,5 +179,6 @@ class ReaderSettings {
     await db.setSetting('reader.pageTurnMode', pageTurnMode.id);
     await db.setSetting('reader.firstLineIndent', firstLineIndent ? 'true' : 'false');
     await db.setSetting('reader.tapToTurnPage', tapToTurnPage ? 'true' : 'false');
+    await db.setSetting('reader.chineseConvert', chineseConvert.id);
   }
 }

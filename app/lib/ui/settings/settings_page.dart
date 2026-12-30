@@ -5,9 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/cache/cache_manager.dart';
 import '../../data/db/app_database.dart';
 import '../../data/sync/webdav_sync_service.dart';
+import '../reader/chinese_converter.dart';
 import '../reader/font_manager.dart';
 import '../reader/reader_preferences.dart';
 import 'font_settings_page.dart';
+import 'haptics_service.dart';
 
 /// Clean categorized Settings hub (inspired by Wenku8_Flutter's Preferences layout).
 class SettingsPage extends StatelessWidget {
@@ -73,6 +75,17 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
+            _CategoryCard(
+              icon: Icons.speed_rounded,
+              title: '性能与动效',
+              subtitle: '振动反馈强度、按交互开关、试振与减少动态效果',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => _PerformanceEffectsSettingsPage(db: db!),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
           ],
           _CategoryCard(
             icon: Icons.folder_copy_outlined,
@@ -90,6 +103,303 @@ class SettingsPage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PerformanceEffectsSettingsPage extends StatefulWidget {
+  const _PerformanceEffectsSettingsPage({required this.db});
+
+  final AppDatabase db;
+
+  @override
+  State<_PerformanceEffectsSettingsPage> createState() =>
+      _PerformanceEffectsSettingsPageState();
+}
+
+class _PerformanceEffectsSettingsPageState
+    extends State<_PerformanceEffectsSettingsPage> {
+  HapticMotionSettings _cfg = const HapticMotionSettings();
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    await AppHaptics.load(widget.db);
+    if (!mounted) return;
+    setState(() {
+      _cfg = AppHaptics.current;
+      _loading = false;
+    });
+  }
+
+  Future<void> _save(HapticMotionSettings next) async {
+    setState(() => _cfg = next);
+    await AppHaptics.update(widget.db, next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        centerTitle: true,
+        title: Column(
+          children: [
+            const Text(
+              '性能与动效',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            Text(
+              'SYSTEM / EFFECTS',
+              style: TextStyle(
+                fontSize: 10,
+                letterSpacing: 1.4,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+              children: [
+                Text(
+                  '交互动效',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  child: SwitchListTile(
+                    secondary: const Icon(Icons.motion_photos_off_outlined),
+                    title: const Text('减少动态效果'),
+                    subtitle: const Text('关闭翻页与过渡动画，更省电且适合护眼阅读'),
+                    value: _cfg.reduceMotion,
+                    onChanged: (v) => _save(_cfg.copyWith(reduceMotion: v)),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  '触感反馈',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.vibration_rounded),
+                    title: const Text(
+                      '振动反馈',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      _cfg.enabled
+                          ? '已开启 · 当前强度：${_cfg.strength.label}'
+                          : '已关闭（保留各项细分设置）',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (context) => _HapticSettingsPage(db: widget.db),
+                        ),
+                      );
+                      await _load();
+                    },
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _HapticSettingsPage extends StatefulWidget {
+  const _HapticSettingsPage({required this.db});
+
+  final AppDatabase db;
+
+  @override
+  State<_HapticSettingsPage> createState() => _HapticSettingsPageState();
+}
+
+class _HapticSettingsPageState extends State<_HapticSettingsPage> {
+  HapticMotionSettings _cfg = const HapticMotionSettings();
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    await AppHaptics.load(widget.db);
+    if (!mounted) return;
+    setState(() {
+      _cfg = AppHaptics.current;
+      _loading = false;
+    });
+  }
+
+  Future<void> _save(HapticMotionSettings next) async {
+    setState(() => _cfg = next);
+    await AppHaptics.update(widget.db, next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        centerTitle: true,
+        title: Column(
+          children: [
+            const Text(
+              '振动反馈',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            Text(
+              'SYSTEM / HAPTICS',
+              style: TextStyle(
+                fontSize: 10,
+                letterSpacing: 1.4,
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            '振动反馈',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: const Text('关闭后保留各项设置'),
+                          value: _cfg.enabled,
+                          onChanged: (v) => _save(_cfg.copyWith(enabled: v)),
+                        ),
+                        const Divider(height: 16),
+                        const Text('全部强度'),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Wrap(
+                                spacing: 8,
+                                children: [
+                                  for (final s in HapticStrength.values)
+                                    ChoiceChip(
+                                      label: Text(s.label),
+                                      selected: _cfg.strength == s,
+                                      onSelected: _cfg.enabled
+                                          ? (_) async {
+                                              await _save(
+                                                _cfg.copyWith(strength: s),
+                                              );
+                                              await AppHaptics.triggerStrength(s);
+                                            }
+                                          : null,
+                                    ),
+                                ],
+                              ),
+                            ),
+                            OutlinedButton(
+                              onPressed: _cfg.enabled
+                                  ? () => AppHaptics.triggerStrength(_cfg.strength)
+                                  : null,
+                              child: const Text('试振'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  '按交互调整',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Card(
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        title: const Text('按钮与选择'),
+                        subtitle: const Text('点按按钮与切换选项'),
+                        value: _cfg.onButtons,
+                        onChanged: _cfg.enabled
+                            ? (v) {
+                                _save(_cfg.copyWith(onButtons: v));
+                                if (v) AppHaptics.triggerStrength(_cfg.strength);
+                              }
+                            : null,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('书架滑动'),
+                        subtitle: const Text('滑动立体书脊经过每一本书时轻触反馈'),
+                        value: _cfg.onShelfScroll,
+                        onChanged: _cfg.enabled
+                            ? (v) {
+                                _save(_cfg.copyWith(onShelfScroll: v));
+                                if (v) AppHaptics.shelfScroll();
+                              }
+                            : null,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('阅读翻页'),
+                        subtitle: const Text('翻页与切换章节时轻震提示'),
+                        value: _cfg.onPageTurn,
+                        onChanged: _cfg.enabled
+                            ? (v) {
+                                _save(_cfg.copyWith(onPageTurn: v));
+                                if (v) AppHaptics.triggerStrength(_cfg.strength);
+                              }
+                            : null,
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        title: const Text('拖动刻度'),
+                        subtitle: const Text('调整字号、行距、段距与页边距滑杆'),
+                        value: _cfg.onSlider,
+                        onChanged: _cfg.enabled
+                            ? (v) {
+                                _save(_cfg.copyWith(onSlider: v));
+                                if (v) AppHaptics.sliderTick();
+                              }
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -360,6 +670,36 @@ class _ReadingAppearanceSettingsPageState
                         Text(
                           _settings.pageTurnMode.desc,
                           style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '简繁转换',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final mode in ChineseConvertMode.values)
+                              ChoiceChip(
+                                label: Text(mode.label),
+                                selected: _settings.chineseConvert == mode,
+                                onSelected: (_) => _update(
+                                  _settings.copyWith(chineseConvert: mode),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
                     ),

@@ -10,9 +10,13 @@ import 'package:light_novel_reader/data/cache/cache_manager.dart';
 import 'package:light_novel_reader/data/db/app_database.dart';
 import 'package:light_novel_reader/data/local/local_book_importer.dart';
 import 'package:light_novel_reader/data/models.dart';
+import 'package:light_novel_reader/data/stats/reading_stats_tracker.dart';
+import 'package:light_novel_reader/ui/reader/book_search_page.dart';
+import 'package:light_novel_reader/ui/reader/chinese_converter.dart';
 import 'package:light_novel_reader/ui/reader/reader_page.dart';
 import 'package:light_novel_reader/ui/reader/reader_paginator.dart';
 import 'package:light_novel_reader/ui/reader/reader_preferences.dart';
+import 'package:light_novel_reader/ui/settings/haptics_service.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -172,5 +176,90 @@ void main() {
     });
     expect(saved?.chapterIndex, 1);
     expect(saved?.chapterTitle, '第二章 旅途');
+  });
+
+  test('ChineseConverter converts Traditional <-> Simplified and preserves [IMG:]', () {
+    final tsRaw = File('assets/dict/TSCharacters.txt').readAsStringSync();
+    final stRaw = File('assets/dict/STCharacters.txt').readAsStringSync();
+    ChineseConverter.loadFromStrings(tsRaw, stRaw);
+
+    expect(
+      ChineseConverter.convert('輕小說文庫繁體測試', ChineseConvertMode.toSimplified),
+      '轻小说文库繁体测试',
+    );
+    expect(
+      ChineseConverter.convert('轻小说文库简体测试', ChineseConvertMode.toTraditional),
+      '輕小說文庫簡體測試',
+    );
+    expect(
+      ChineseConverter.convert(
+        '[IMG:https://img.wenku8.com/test.jpg]',
+        ChineseConvertMode.toSimplified,
+      ),
+      '[IMG:https://img.wenku8.com/test.jpg]',
+    );
+  });
+
+  test('BookInTextSearcher finds matches in local and cached chapters', () async {
+    final tempDir = await Directory.systemTemp.createTemp('lnr_search_');
+    addTearDown(() async {
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+    final ch1File = File('${tempDir.path}/ch1.txt')
+      ..writeAsStringSync('少年桐人在艾恩葛朗特的第一层醒来。');
+    final chapters = [
+      Chapter(
+        id: 'b1:0',
+        bookId: 'b1',
+        volumeName: '第一卷',
+        chapterIndex: 0,
+        title: '序章',
+        cachedPath: ch1File.path,
+      ),
+      const Chapter(
+        id: 'b1:1',
+        bookId: 'b1',
+        volumeName: '第一卷',
+        chapterIndex: 1,
+        title: '桐人的决意',
+      ),
+    ];
+
+    final res = await BookInTextSearcher.search(
+      chapters: chapters,
+      query: '桐人',
+    );
+    expect(res.fullTextCount, 1);
+    expect(res.matches.length, 2);
+    expect(res.matches.first.snippet, contains('艾恩葛朗特'));
+    expect(res.matches.last.matchedTitle, isTrue);
+  });
+
+  test('HapticMotionSettings and ReadingStatsTracker persist & compute streaks', () async {
+    final db = await AppDatabase.openAt(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(db.close);
+
+    const haptics = HapticMotionSettings(
+      reduceMotion: true,
+      enabled: true,
+      strength: HapticStrength.strong,
+      onPageTurn: true,
+    );
+    await haptics.save(db);
+    final loadedH = await HapticMotionSettings.load(db);
+    expect(loadedH.reduceMotion, isTrue);
+    expect(loadedH.strength, HapticStrength.strong);
+    expect(loadedH.onPageTurn, isTrue);
+
+    final day1 = DateTime(2026, 12, 29, 10);
+    final day2 = DateTime(2026, 12, 30, 10);
+    await ReadingStatsTracker.recordMinutes(db, 15, now: day1);
+    await ReadingStatsTracker.recordMinutes(db, 25, now: day2);
+    final map = await ReadingStatsTracker.loadDailyMinutes(db);
+    expect(ReadingStatsTracker.todayMinutes(map, now: day2), 25);
+    expect(ReadingStatsTracker.consecutiveDays(map, now: day2), 2);
   });
 }

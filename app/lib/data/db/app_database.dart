@@ -315,6 +315,27 @@ class AppDatabase {
     return rows.map(Bookmark.fromMap).toList();
   }
 
+  Future<List<Bookmark>> getActiveBookmarks() async {
+    final rows = await _db.query(
+      'bookmarks',
+      where: 'deleted = 0',
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map(Bookmark.fromMap).toList();
+  }
+
+  Future<void> deleteBookmark(String bookmarkId) async {
+    await _db.update(
+      'bookmarks',
+      {
+        'deleted': 1,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [bookmarkId],
+    );
+  }
+
   Future<void> upsertBookSource(BookSource source) async {
     await _db.insert(
       'book_sources',

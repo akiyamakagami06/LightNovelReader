@@ -70,6 +70,10 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  assets:
+    - assets/dict/TSCharacters.txt
+    - assets/dict/STCharacters.txt
+
   fonts:
     - family: SourceHanSerif
       fonts:

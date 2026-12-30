@@ -10,9 +10,15 @@ import 'package:path/path.dart' as p;
 import '../../data/db/app_database.dart';
 import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
+import '../../data/stats/reading_stats_tracker.dart';
 import '../../data/sync/webdav_sync_service.dart';
+import '../bookshelf/volume_cache_sheet.dart';
 import '../settings/font_settings_page.dart';
+import '../settings/haptics_service.dart';
+import 'book_search_page.dart';
+import 'chinese_converter.dart';
 import 'font_manager.dart';
+import 'illustration_lightbox_page.dart';
 import 'reader_paginator.dart';
 import 'reader_preferences.dart';
 
@@ -52,15 +58,21 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _loading = true;
   bool _showHud = false;
   ReaderSettings _settings = const ReaderSettings();
+  Timer? _readingMinuteTimer;
 
   @override
   void initState() {
     super.initState();
     _initReader();
+    _readingMinuteTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => unawaited(ReadingStatsTracker.recordMinutes(widget.db, 1)),
+    );
   }
 
   @override
   void dispose() {
+    _readingMinuteTimer?.cancel();
     _scrollController.dispose();
     _pageController.dispose();
     super.dispose();
@@ -68,6 +80,8 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _initReader() async {
     await FontManager.ensureAllLocalFontsLoaded();
+    await ChineseConverter.ensureLoaded();
+    await AppHaptics.load(widget.db);
     final settings = await ReaderSettings.load(widget.db);
     var chapters = await widget.db.getChapters(widget.book.id);
     // If an online book was synced from Wenku8 cloud shelf without chapters yet, fetch TOC on demand.
@@ -251,7 +265,9 @@ class _ReaderPageState extends State<ReaderPage> {
     }
 
     if (!_pageController.hasClients) return;
-    if (_settings.pageTurnMode == ReaderPageTurnMode.none) {
+    AppHaptics.pageTurn();
+    if (_settings.pageTurnMode == ReaderPageTurnMode.none ||
+        AppHaptics.current.reduceMotion) {
       _pageController.jumpToPage(target);
     } else if (_settings.pageTurnMode == ReaderPageTurnMode.cover) {
       _pageController.animateToPage(
@@ -278,45 +294,51 @@ class _ReaderPageState extends State<ReaderPage> {
     return candidate.existsSync() ? candidate : null;
   }
 
-  void _openIllustrationLightbox(File imageFile) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: const Text('插图灯箱'),
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 5.0,
-              child: Image.file(imageFile),
-            ),
-          ),
+  List<IllustrationEntry> _extractChapterIllustrations(
+    List<String> paragraphs, {
+    String? preloadedToken,
+    Uint8List? preloadedBytes,
+  }) {
+    final regex = RegExp(r'^\[IMG:(.+)\]$');
+    final entries = <IllustrationEntry>[];
+    for (final line in paragraphs) {
+      final m = regex.firstMatch(line);
+      if (m == null) continue;
+      final token = m.group(1)!;
+      entries.add(
+        IllustrationEntry(
+          token: token,
+          localFile: token.startsWith('http') ? null : _resolveIllustrationFile(token),
+          preloadedBytes: token == preloadedToken ? preloadedBytes : null,
         ),
-      ),
-    );
+      );
+    }
+    return entries;
   }
 
-  void _openIllustrationLightboxBytes(Uint8List bytes) {
+  void _openChapterIllustrationLightbox({
+    required List<String> paragraphs,
+    String? focusToken,
+    Uint8List? preloadedBytes,
+  }) {
+    final entries = _extractChapterIllustrations(
+      paragraphs,
+      preloadedToken: focusToken,
+      preloadedBytes: preloadedBytes,
+    );
+    if (entries.isEmpty) return;
+    final idx = focusToken == null
+        ? 0
+        : entries.indexWhere((e) => e.token == focusToken).clamp(0, entries.length - 1);
+    final chapter = _chapters.isNotEmpty ? _chapters[_currentIndex] : null;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: const Text('插图灯箱'),
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 5.0,
-              child: Image.memory(bytes),
-            ),
-          ),
+        builder: (context) => IllustrationLightboxPage(
+          title: chapter?.title ?? widget.book.title,
+          entries: entries,
+          initialIndex: idx,
+          sourceEngine: widget.sourceEngine,
+          sourceId: widget.book.sourceId,
         ),
       ),
     );
@@ -528,6 +550,28 @@ class _ReaderPageState extends State<ReaderPage> {
                   },
                 ),
                 const SizedBox(height: 8),
+                const Text('简繁转换'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final mode in ChineseConvertMode.values)
+                      ChoiceChip(
+                        label: Text(mode.label),
+                        selected: _settings.chineseConvert == mode,
+                        onSelected: (_) {
+                          setModalState(() {});
+                          _updateSettings(
+                            _settings.copyWith(chineseConvert: mode),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('纸张配色'),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -570,7 +614,10 @@ class _ReaderPageState extends State<ReaderPage> {
             divisions: divisions,
             value: value,
             label: display,
-            onChanged: onChanged,
+            onChanged: (v) {
+              AppHaptics.sliderTick();
+              onChanged(v);
+            },
           ),
         ),
         SizedBox(width: 34, child: Text(display)),
@@ -597,11 +644,16 @@ class _ReaderPageState extends State<ReaderPage> {
   Widget build(BuildContext context) {
     final palette = _settings.theme;
     final chapter = _chapters.isNotEmpty ? _chapters[_currentIndex] : null;
+    final zhMode = _settings.chineseConvert;
     final paragraphs = _content
         .split('\n')
         .map((line) => line.trim())
         .where((line) => line.isNotEmpty)
+        .map((line) => ChineseConverter.convert(line, zhMode))
         .toList();
+    final hasIllustrations = paragraphs.any(
+      (line) => line.startsWith('[IMG:') && line.endsWith(']'),
+    );
 
     return Scaffold(
       backgroundColor: palette.background,
@@ -614,7 +666,12 @@ class _ReaderPageState extends State<ReaderPage> {
                     ? _buildPagedBody(chapter, paragraphs, palette)
                     : _buildScrollBody(chapter, paragraphs, palette),
           ),
-          if (_showHud) _buildTopBar(chapter),
+          if (_showHud)
+            _buildTopBar(
+              chapter,
+              hasIllustrations: hasIllustrations,
+              paragraphs: paragraphs,
+            ),
           if (_showHud) _buildBottomBar(),
         ],
       ),
@@ -626,6 +683,7 @@ class _ReaderPageState extends State<ReaderPage> {
     List<String> paragraphs,
     ReaderThemePreset palette,
   ) {
+    final zhMode = _settings.chineseConvert;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTap: () => setState(() => _showHud = !_showHud),
@@ -640,7 +698,7 @@ class _ReaderPageState extends State<ReaderPage> {
         children: [
           if (chapter != null) ...[
             Text(
-              chapter.volumeName,
+              ChineseConverter.convert(chapter.volumeName, zhMode),
               style: TextStyle(
                 fontFamily: _settings.resolvedFontFamily,
                 fontSize: 12,
@@ -648,10 +706,14 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
             ),
             const SizedBox(height: 4),
-            Text(chapter.title, style: _titleStyle(palette)),
+            Text(
+              ChineseConverter.convert(chapter.title, zhMode),
+              style: _titleStyle(palette),
+            ),
             const SizedBox(height: 20),
           ],
-          for (final block in paragraphs) _buildContentBlock(block, palette),
+          for (final block in paragraphs)
+            _buildContentBlock(block, palette, paragraphs),
           const SizedBox(height: 36),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -700,9 +762,10 @@ class _ReaderPageState extends State<ReaderPage> {
               4000.0,
             );
 
+        final zhMode = _settings.chineseConvert;
         final pages = ReaderPaginator.paginate(
-          volumeName: chapter?.volumeName ?? '',
-          chapterTitle: chapter?.title ?? '',
+          volumeName: ChineseConverter.convert(chapter?.volumeName ?? '', zhMode),
+          chapterTitle: ChineseConverter.convert(chapter?.title ?? '', zhMode),
           paragraphs: paragraphs,
           bodyStyle: _bodyStyle(palette),
           titleStyle: _titleStyle(palette),
@@ -790,7 +853,7 @@ class _ReaderPageState extends State<ReaderPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             for (final block in slice.blocks)
-                              _buildPagedBlock(block, palette),
+                              _buildPagedBlock(block, palette, paragraphs),
                           ],
                         ),
                       );
@@ -837,7 +900,11 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildPagedBlock(ReaderPageBlock block, ReaderThemePreset palette) {
+  Widget _buildPagedBlock(
+    ReaderPageBlock block,
+    ReaderThemePreset palette,
+    List<String> paragraphs,
+  ) {
     if (block.isHeader) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 20),
@@ -862,7 +929,9 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     if (block.isImage) {
       return Expanded(
-        child: Center(child: _buildIllustrationWidget(block.text, palette)),
+        child: Center(
+          child: _buildIllustrationWidget(block.text, palette, paragraphs),
+        ),
       );
     }
     return Padding(
@@ -871,7 +940,11 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildIllustrationWidget(String token, ReaderThemePreset palette) {
+  Widget _buildIllustrationWidget(
+    String token,
+    ReaderThemePreset palette,
+    List<String> paragraphs,
+  ) {
     if ((token.startsWith('http://') || token.startsWith('https://')) &&
         widget.sourceEngine != null) {
       return FutureBuilder<Uint8List?>(
@@ -890,7 +963,11 @@ class _ReaderPageState extends State<ReaderPage> {
             );
           }
           return GestureDetector(
-            onTap: () => _openIllustrationLightboxBytes(bytes),
+            onTap: () => _openChapterIllustrationLightbox(
+              paragraphs: paragraphs,
+              focusToken: token,
+              preloadedBytes: bytes,
+            ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: Image.memory(bytes, fit: BoxFit.contain),
@@ -902,7 +979,10 @@ class _ReaderPageState extends State<ReaderPage> {
     final file = _resolveIllustrationFile(token);
     if (file != null) {
       return GestureDetector(
-        onTap: () => _openIllustrationLightbox(file),
+        onTap: () => _openChapterIllustrationLightbox(
+          paragraphs: paragraphs,
+          focusToken: token,
+        ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: Image.file(file, fit: BoxFit.contain),
@@ -915,12 +995,16 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildContentBlock(String block, ReaderThemePreset palette) {
+  Widget _buildContentBlock(
+    String block,
+    ReaderThemePreset palette,
+    List<String> paragraphs,
+  ) {
     final imgMatch = RegExp(r'^\[IMG:(.+)\]$').firstMatch(block);
     if (imgMatch != null) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 14),
-        child: _buildIllustrationWidget(imgMatch.group(1)!, palette),
+        child: _buildIllustrationWidget(imgMatch.group(1)!, palette, paragraphs),
       );
     }
 
@@ -933,7 +1017,11 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Widget _buildTopBar(Chapter? chapter) {
+  Widget _buildTopBar(
+    Chapter? chapter, {
+    required bool hasIllustrations,
+    required List<String> paragraphs,
+  }) {
     return Positioned(
       top: 0,
       left: 0,
@@ -958,6 +1046,55 @@ class _ReaderPageState extends State<ReaderPage> {
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
               ),
+              if (hasIllustrations)
+                IconButton(
+                  tooltip: '本章插图画集',
+                  icon: const Icon(Icons.photo_library_outlined),
+                  onPressed: () => _openChapterIllustrationLightbox(
+                    paragraphs: paragraphs,
+                  ),
+                ),
+              IconButton(
+                tooltip: '书内搜索',
+                icon: const Icon(Icons.search_rounded),
+                onPressed: _chapters.isEmpty
+                    ? null
+                    : () async {
+                        final targetChapter = await Navigator.of(context).push<int>(
+                          MaterialPageRoute<int>(
+                            builder: (context) => BookSearchPage(
+                              book: widget.book,
+                              chapters: _chapters,
+                              cacheManager: widget.sourceEngine?.cacheManager,
+                            ),
+                          ),
+                        );
+                        if (targetChapter != null && mounted) {
+                          setState(() => _showHud = false);
+                          await _loadChapter(targetChapter);
+                        }
+                      },
+              ),
+              if (!widget.book.isLocal &&
+                  widget.sourceEngine != null &&
+                  _chapters.isNotEmpty)
+                IconButton(
+                  tooltip: '按卷缓存',
+                  icon: const Icon(Icons.download_for_offline_outlined),
+                  onPressed: () => showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    showDragHandle: true,
+                    builder: (context) => SizedBox(
+                      height: MediaQuery.of(context).size.height * 0.68,
+                      child: VolumeCacheSheet(
+                        book: widget.book,
+                        chapters: _chapters,
+                        sourceEngine: widget.sourceEngine!,
+                      ),
+                    ),
+                  ),
+                ),
               IconButton(
                 tooltip: '添加书签',
                 icon: const Icon(Icons.bookmark_add_outlined),
