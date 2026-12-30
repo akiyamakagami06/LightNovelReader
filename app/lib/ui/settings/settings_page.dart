@@ -2,18 +2,25 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/cache/cache_manager.dart';
+import '../../data/db/app_database.dart';
+import '../../data/source/book_source_engine.dart';
 import '../../data/sync/webdav_sync_service.dart';
+import '../account/account_center_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
     super.key,
     required this.cacheManager,
     required this.syncManager,
+    this.db,
+    this.sourceEngine,
     this.onDataSynced,
   });
 
   final CacheManager cacheManager;
   final SyncManager syncManager;
+  final AppDatabase? db;
+  final BookSourceEngine? sourceEngine;
   final VoidCallback? onDataSynced;
 
   @override
@@ -175,6 +182,29 @@ class _SettingsPageState extends State<SettingsPage> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
               children: [
+                if (widget.db != null && widget.sourceEngine != null) ...[
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.account_box_outlined),
+                      title: const Text(
+                        '书源账号中心',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: const Text('切换轻小说文库 / 轻之文库等多书源账号、查看积分与同步云书架'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (context) => AccountCenterPage(
+                            db: widget.db!,
+                            engine: widget.sourceEngine!,
+                            onShelfChanged: widget.onDataSynced,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),

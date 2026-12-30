@@ -335,6 +335,18 @@ class BookSourceEngine {
     return RemoteBookDetail(book: book, chapters: chapters);
   }
 
+  /// Public resilient HTML fetcher shared by source-specific native services
+  /// (e.g. Wenku8 profile, vote, cloud shelf, and reviews).
+  Future<(String, Uri)> fetchHtmlForSource(BookSource source, Uri uri) async {
+    final rule = BookSourceRule.fromJsonString(source.ruleJson);
+    return _fetchHtmlResilient(
+      uri: uri,
+      sourceId: source.id,
+      headers: rule.headers,
+      charsetName: rule.charset,
+    );
+  }
+
   /// Syncs the user's cloud bookshelf from a logged-in source (e.g. Wenku8 `bookcase.php`)
   /// into the local SQLite shelf without overwriting existing reading progress.
   Future<int> syncRemoteShelf(BookSource source) async {
@@ -355,19 +367,40 @@ class BookSourceEngine {
     final now = DateTime.now().millisecondsSinceEpoch;
     var syncedCount = 0;
 
-    // Wenku8 bookcase rows link to `/book/<aid>.htm` or `articleinfo.php?id=<aid>`.
-    final aidRegex = RegExp(r'(?:/book/(\d+)\.htm|articleinfo\.php\?id=(\d+))');
-    for (final link in doc.querySelectorAll('table a[href]')) {
+    // Wenku8 bookcase links can be:
+    // - /book/<aid>.htm
+    // - /modules/article/articleinfo.php?id=<aid>
+    // - /modules/article/readbookcase.php?bid=<bid>&aid=<aid>
+    // Skip delete/action links (delid=, delbookcase, chapter/cid=).
+    final aidRegex = RegExp(
+      r'(?:/book/(\d+)\.htm|articleinfo\.php\?[^"\s]*\bid=(\d+)|readbookcase\.php\?[^"\s]*\baid=(\d+)|readbookcase\.php\?[^"\s]*\bbid=(\d+))',
+      caseSensitive: false,
+    );
+
+    for (final link in doc.querySelectorAll('a[href]')) {
       final rawHref = (link.attributes['href'] ?? '').trim();
+      final lowerHref = rawHref.toLowerCase();
+      if (lowerHref.contains('delid=') ||
+          lowerHref.contains('delbookcase') ||
+          lowerHref.contains('cid=')) {
+        continue;
+      }
       final match = aidRegex.firstMatch(rawHref);
       if (match == null) continue;
-      final aidStr = match.group(1) ?? match.group(2);
+      final aidStr =
+          match.group(1) ?? match.group(2) ?? match.group(3) ?? match.group(4);
       if (aidStr == null) continue;
       final aid = int.tryParse(aidStr);
       if (aid == null || aid <= 0) continue;
 
       final title = link.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-      if (title.isEmpty) continue;
+      if (title.isEmpty ||
+          title == '移出书架' ||
+          title == '删除' ||
+          title == '阅读' ||
+          title == '目录') {
+        continue;
+      }
 
       final bookUrl = baseUri.resolve('/book/$aid.htm').toString();
       if (!seenBookUrls.add(bookUrl)) continue;

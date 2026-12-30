@@ -88,6 +88,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       SettingsPage(
         cacheManager: widget.cacheManager,
         syncManager: widget.syncManager,
+        db: widget.db,
+        sourceEngine: widget.sourceEngine,
         onDataSynced: () => setState(() => _shelfRefreshVersion++),
       ),
     ];

@@ -4,8 +4,11 @@ import '../../data/db/app_database.dart';
 import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
 import '../../data/source/book_source_rule.dart';
+import '../../data/source/wenku_native_service.dart';
+import '../account/account_center_page.dart';
 import '../reader/reader_page.dart';
 import '../widgets/book_cover_image.dart';
+import 'reviews_page.dart';
 import 'web_action_page.dart';
 import 'web_login_page.dart';
 
@@ -198,104 +201,20 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
   }
 
-  IconData _iconForAction(String iconKey) => switch (iconKey) {
-    'checkin' => Icons.event_available_rounded,
-    'review' => Icons.forum_outlined,
-    'vote' => Icons.thumb_up_alt_outlined,
-    'shelf' => Icons.bookmarks_outlined,
-    'report' => Icons.flag_outlined,
-    _ => Icons.open_in_browser_rounded,
-  };
-
-  Future<void> _openWebAction(String title, String url) async {
-    if (url.trim().isEmpty) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => WebActionPage(title: title, url: url),
-      ),
-    );
-  }
-
   Future<void> _handleAccountAction() async {
     final source = _selected;
     if (source == null) return;
-    if (!_loggedIn) {
-      await _openBrowserVerify();
-      return;
-    }
-    BookSourceRule? rule;
-    try {
-      rule = BookSourceRule.fromJsonString(source.ruleJson);
-    } catch (_) {}
-
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (rule != null && rule.shelfUrl.isNotEmpty)
-              ListTile(
-                leading: const Icon(Icons.cloud_download_outlined),
-                title: Text('同步 ${source.name} 云书架'),
-                subtitle: const Text('把官网收藏的书全部拉进本软件书架'),
-                onTap: () => Navigator.pop(context, 'sync_shelf'),
-              ),
-            if (rule != null)
-              for (var i = 0; i < rule.accountActions.length; i++)
-                ListTile(
-                  leading: Icon(_iconForAction(rule.accountActions[i].icon)),
-                  title: Text(rule.accountActions[i].label),
-                  subtitle: Text('${source.name} 专属功能（共享本地登录态）'),
-                  onTap: () => Navigator.pop(context, 'action:$i'),
-                ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.public_rounded),
-              title: const Text('重新打开内置网页验证 / 登录'),
-              subtitle: const Text('遇到验证码或会话过期时使用，会话仅存手机本地'),
-              onTap: () => Navigator.pop(context, 'reverify'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.logout_rounded),
-              title: const Text('退出登录（清除本地会话）'),
-              onTap: () => Navigator.pop(context, 'logout'),
-            ),
-          ],
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => AccountCenterPage(
+          db: widget.db,
+          engine: widget.engine,
+          initialSourceId: source.id,
+          onShelfChanged: widget.onShelfChanged,
         ),
       ),
     );
-    if (action == 'sync_shelf') {
-      try {
-        final count = await widget.engine.syncRemoteShelf(source);
-        widget.onShelfChanged?.call();
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已同步云书架：共 $count 本书')),
-        );
-      } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '同步失败：${'$e'.replaceFirst('FormatException: ', '')}',
-            ),
-          ),
-        );
-      }
-    } else if (action != null && action.startsWith('action:') && rule != null) {
-      final idx = int.tryParse(action.substring('action:'.length));
-      if (idx != null && idx >= 0 && idx < rule.accountActions.length) {
-        final item = rule.accountActions[idx];
-        await _openWebAction('${source.name} · ${item.label}', item.url);
-      }
-    } else if (action == 'reverify') {
-      await _openBrowserVerify();
-    } else if (action == 'logout') {
-      await widget.engine.clearCookie(source.id);
-      await _loadSources(autoFetch: true);
-    }
+    await _loadSources(autoFetch: true);
   }
 
   Future<void> _openBookDetail(RemoteBookSummary summary) async {
@@ -680,7 +599,74 @@ class _RemoteBookDetailPageState extends State<_RemoteBookDetailPage> {
     );
   }
 
+  Future<void> _runNativeWenkuAction(String kind, int aid) async {
+    final service = WenkuNativeService(widget.engine);
+    try {
+      final msg = kind == 'vote'
+          ? await service.voteBook(widget.source, aid)
+          : await service.addToCloudShelf(widget.source, aid);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('操作失败：${'$e'.replaceFirst('FormatException: ', '')}'),
+        ),
+      );
+    }
+  }
+
   List<Widget> _buildSourceBookActions(BuildContext context) {
+    final aid = WenkuNativeService.extractAid(widget.summary.bookUrl);
+    if (widget.source.id == 'wenku8_web' && aid != null) {
+      return [
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.cloud_upload_outlined, size: 16),
+              label: const Text('云端收藏'),
+              onPressed: () => _runNativeWenkuAction('shelf', aid),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.thumb_up_alt_outlined, size: 16),
+              label: const Text('推荐作品'),
+              onPressed: () => _runNativeWenkuAction('vote', aid),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.forum_outlined, size: 16),
+              label: const Text('评论'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => ReviewsPage(
+                    engine: widget.engine,
+                    source: widget.source,
+                    bookTitle: _detail?.book.title ?? widget.summary.title,
+                    aid: aid,
+                  ),
+                ),
+              ),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.flag_outlined, size: 16),
+              label: const Text('举报 / 纠错'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => WebActionPage(
+                    title: '${widget.summary.title} · 举报 / 纠错',
+                    url: 'https://www.wenku8.net/newmessage.php?tosys=1&title=Book%20$aid',
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ];
+    }
+
     List<SourceAction> actions = const [];
     try {
       actions = BookSourceRule.fromJsonString(widget.source.ruleJson).bookActions;
