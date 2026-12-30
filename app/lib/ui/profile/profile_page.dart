@@ -54,7 +54,7 @@ class _ProfilePageState extends State<ProfilePage> {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('关于轻小说阅读器'),
+        title: const Text('关于樱笺'),
         content: const Text(
           '版本：1.0.0\n\n'
           '一款支持轻小说文库、自定义书源与本地 TXT/EPUB 的跨平台个人阅读器。\n\n'

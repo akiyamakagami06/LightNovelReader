@@ -67,7 +67,7 @@ class LightNovelReaderApp extends StatelessWidget {
       valueListenable: AppThemeController.notifier,
       builder: (context, themeSettings, _) {
         return MaterialApp(
-          title: '轻小说阅读器',
+          title: '樱笺',
           debugShowCheckedModeBanner: false,
           themeMode: themeSettings.themeMode,
           theme: AppThemeController.buildTheme(themeSettings, Brightness.light),

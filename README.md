@@ -1,4 +1,4 @@
-# LightNovelReader · 跨端轻小说阅读器
+# 樱笺 · LightNovelReader
 
 面向 **Android** 与 **iOS** 的开源轻小说阅读器，**使用 Gemini 基于 Flutter (Dart) 从头独立编写**。主打轻量可控、高定原创书架视觉、自定义书源、iOS 储存空间治理与 WebDAV 双端自动云同步。
 
