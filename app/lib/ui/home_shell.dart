@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +12,7 @@ import 'bookshelf/bookshelf_page.dart';
 import 'discover/discover_page.dart';
 import 'discover/webview_html_fetcher.dart';
 import 'profile/profile_page.dart';
+import 'settings/haptics_service.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -42,6 +44,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(AppHaptics.load(widget.db));
     unawaited(_syncInBackground());
   }
 
@@ -108,32 +111,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-        child: Container(
-          decoration: BoxDecoration(
-            color: (isDark ? scheme.surfaceContainerHigh : const Color(0xFFFFFDFA))
-                .withValues(alpha: 0.94),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: isDark
-                  ? scheme.outlineVariant.withValues(alpha: 0.4)
-                  : const Color(0xFFE6DEC9),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.07),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: NavigationBar(
+        child: ValueListenableBuilder<HapticMotionSettings>(
+          valueListenable: AppHaptics.notifier,
+          builder: (context, fx, _) {
+            final blur = fx.lowPerformanceMode ? 0.0 : fx.glassBlur;
+            final navBar = NavigationBar(
               height: 64,
               backgroundColor: Colors.transparent,
               elevation: 0,
               selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
+              onDestinationSelected: (i) {
+                if (i != _index) AppHaptics.button();
+                setState(() => _index = i);
+              },
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.auto_stories_outlined),
@@ -151,8 +141,43 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   label: '我的',
                 ),
               ],
-            ),
-          ),
+            );
+
+            return Container(
+              decoration: BoxDecoration(
+                color: (isDark
+                        ? scheme.surfaceContainerHigh
+                        : const Color(0xFFFFFDFA))
+                    .withValues(alpha: fx.glassOpacity),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: isDark
+                      ? scheme.outlineVariant.withValues(alpha: 0.4)
+                      : const Color(0xFFE6DEC9),
+                ),
+                boxShadow: fx.lowPerformanceMode
+                    ? const []
+                    : [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.28 : 0.07,
+                          ),
+                          blurRadius: 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(24),
+                child: blur > 0.5
+                    ? BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                        child: navBar,
+                      )
+                    : navBar,
+              ),
+            );
+          },
         ),
       ),
     );

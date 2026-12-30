@@ -231,6 +231,7 @@ class _ReaderPageState extends State<ReaderPage> {
       ),
     );
     if (!mounted) return;
+    AppHaptics.result();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已添加书签：${chapter.title}')),
     );
@@ -245,8 +246,10 @@ class _ReaderPageState extends State<ReaderPage> {
     final target = _currentPage + delta;
     if (target < 0) {
       if (_currentIndex > 0) {
+        AppHaptics.pageTurn();
         _loadChapter(_currentIndex - 1, startAtLastPage: true);
       } else {
+        AppHaptics.boundary();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('已经是第一章第一页了')),
         );
@@ -255,8 +258,10 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     if (target >= totalPages) {
       if (_currentIndex + 1 < _chapters.length) {
+        AppHaptics.pageTurn();
         _loadChapter(_currentIndex + 1);
       } else {
+        AppHaptics.boundary();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('已经是最后一章了')),
         );

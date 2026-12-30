@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
+import '../settings/haptics_service.dart';
 import '../widgets/book_cover_image.dart';
 
 /// 3D perspective book-spine carousel inspired by Wenku8_Flutter & MewX 2.0,
@@ -31,15 +32,21 @@ class Spine3DShelf extends StatefulWidget {
 class _Spine3DShelfState extends State<Spine3DShelf> {
   late final PageController _controller;
   double _page = 0;
+  int _lastHapticIndex = 0;
 
   @override
   void initState() {
     super.initState();
     _controller = PageController(viewportFraction: 0.46)
       ..addListener(() {
-        if (mounted) {
-          setState(() => _page = _controller.page ?? 0);
+        if (!mounted) return;
+        final nextPage = _controller.page ?? 0;
+        final rounded = nextPage.round();
+        if (rounded != _lastHapticIndex) {
+          _lastHapticIndex = rounded;
+          AppHaptics.shelfScroll();
         }
+        setState(() => _page = nextPage);
       });
   }
 
@@ -80,8 +87,11 @@ class _Spine3DShelfState extends State<Spine3DShelf> {
                     ..scaleByDouble(scale, scale, 1.0, 1.0),
                   child: GestureDetector(
                     onTap: () {
+                      AppHaptics.button();
                       if (index == activeIndex) {
                         widget.onOpenDetail(item);
+                      } else if (AppHaptics.current.reduceMotion) {
+                        _controller.jumpToPage(index);
                       } else {
                         _controller.animateToPage(
                           index,
@@ -90,7 +100,10 @@ class _Spine3DShelfState extends State<Spine3DShelf> {
                         );
                       }
                     },
-                    onLongPress: () => widget.onDelete(item),
+                    onLongPress: () {
+                      AppHaptics.longPress();
+                      widget.onDelete(item);
+                    },
                     child: Container(
                       width: 158,
                       height: 236,
