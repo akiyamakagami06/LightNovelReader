@@ -81,12 +81,18 @@ class _ProfilePageState extends State<ProfilePage> {
     Widget list = ListView(
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 120),
       children: [
-        const EditorialSectionHeader(
-          index: '01',
-          englishLabel: 'ACCOUNT & ARCHIVE',
-          title: '账号与阅读档案',
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(
+            '账号与阅读',
+            style: TextStyle(
+              fontFamily: 'SourceHanSerif',
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: cs.onSurface,
+            ),
+          ),
         ),
-        const SizedBox(height: 12),
         Card(
           child: ListTile(
             contentPadding: const EdgeInsets.symmetric(
@@ -168,13 +174,19 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
         ),
-        const SizedBox(height: 24),
-        const EditorialSectionHeader(
-          index: '02',
-          englishLabel: 'APPEARANCE & SYSTEM',
-          title: '外观与系统',
+        const SizedBox(height: 20),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(
+            '外观与系统',
+            style: TextStyle(
+              fontFamily: 'SourceHanSerif',
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: cs.onSurface,
+            ),
+          ),
         ),
-        const SizedBox(height: 12),
         ValueListenableBuilder<AppThemeSettings>(
           valueListenable: AppThemeController.notifier,
           builder: (context, themeCfg, _) {
@@ -277,19 +289,24 @@ class _ProfilePageState extends State<ProfilePage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: cs.primary,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 10),
             const Text(
               '我的',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-            ),
-            Text(
-              '03 / PERSONAL CENTER',
               style: TextStyle(
-                fontSize: 10,
-                letterSpacing: 1.4,
-                color: cs.onSurfaceVariant,
+                fontFamily: 'SourceHanSerif',
+                fontSize: 25,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ],

@@ -35,7 +35,20 @@ class BookCoverImage extends StatefulWidget {
 }
 
 class _BookCoverImageState extends State<BookCoverImage> {
+  /// Bounded in-memory cache of recently decoded remote cover bytes so rapid
+  /// 3D shelf swiping renders covers synchronously on frame 0 without flashing.
+  static final Map<String, Uint8List> _memoryCache = <String, Uint8List>{};
+  static const int _maxMemoryCacheEntries = 48;
+
   Future<Uint8List?>? _remoteFuture;
+
+  static void _putMemoryCache(String key, Uint8List bytes) {
+    _memoryCache.remove(key);
+    _memoryCache[key] = bytes;
+    while (_memoryCache.length > _maxMemoryCacheEntries) {
+      _memoryCache.remove(_memoryCache.keys.first);
+    }
+  }
 
   @override
   void initState() {
@@ -56,10 +69,18 @@ class _BookCoverImageState extends State<BookCoverImage> {
     final url = widget.coverUrl;
     if ((url.startsWith('http://') || url.startsWith('https://')) &&
         widget.sourceEngine != null) {
-      _remoteFuture = widget.sourceEngine!.fetchIllustrationBytes(
-        url,
-        sourceId: widget.sourceId,
-      );
+      if (_memoryCache.containsKey(url)) {
+        _remoteFuture = null;
+        return;
+      }
+      _remoteFuture = widget.sourceEngine!
+          .fetchIllustrationBytes(url, sourceId: widget.sourceId)
+          .then((bytes) {
+            if (bytes != null && bytes.isNotEmpty) {
+              _putMemoryCache(url, bytes);
+            }
+            return bytes;
+          });
     } else {
       _remoteFuture = null;
     }
@@ -72,7 +93,15 @@ class _BookCoverImageState extends State<BookCoverImage> {
     final isLocalFile = !isNetwork && url.isNotEmpty && File(url).existsSync();
 
     Widget child;
-    if (isNetwork && _remoteFuture != null) {
+    final cachedBytes = isNetwork ? _memoryCache[url] : null;
+    if (cachedBytes != null && cachedBytes.isNotEmpty) {
+      child = Image.memory(
+        cachedBytes,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _fallback(context),
+      );
+    } else if (isNetwork && _remoteFuture != null) {
       child = FutureBuilder<Uint8List?>(
         future: _remoteFuture,
         builder: (context, snapshot) {
@@ -81,6 +110,7 @@ class _BookCoverImageState extends State<BookCoverImage> {
             return Image.memory(
               bytes,
               fit: BoxFit.cover,
+              gaplessPlayback: true,
               errorBuilder: (_, _, _) => _fallback(context),
             );
           }
@@ -91,6 +121,7 @@ class _BookCoverImageState extends State<BookCoverImage> {
       child = Image.network(
         url,
         fit: BoxFit.cover,
+        gaplessPlayback: true,
         headers: const {'Referer': 'https://www.wenku8.net/'},
         errorBuilder: (_, _, _) => _fallback(context),
       );
@@ -98,6 +129,7 @@ class _BookCoverImageState extends State<BookCoverImage> {
       child = Image.file(
         File(url),
         fit: BoxFit.cover,
+        gaplessPlayback: true,
         errorBuilder: (_, _, _) => _fallback(context),
       );
     } else {
@@ -224,13 +256,33 @@ class GalleryBookCover extends StatelessWidget {
   final bool showJacketFrame;
   final BookSourceEngine? sourceEngine;
 
-  static String formatCatalogCode(String bookId, bool isLocal, int index) {
-    final digits = RegExp(r'\d+').firstMatch(bookId)?.group(0);
+  static String formatCatalogCode(
+    String bookId,
+    bool isLocal,
+    int index, {
+    String localPath = '',
+  }) {
     if (isLocal) {
       return 'LOC-${(index + 1).toString().padLeft(3, '0')}';
     }
-    if (digits != null && digits.isNotEmpty) {
-      return 'WK-${digits.padLeft(5, '0')}';
+    // Extract the actual Wenku8 / source numeric ID from URL or bookId suffix,
+    // explicitly ignoring the "8" inside source prefix "wenku8_web".
+    final candidates = [localPath, bookId];
+    for (final raw in candidates) {
+      if (raw.isEmpty) continue;
+      final urlMatch = RegExp(
+        r'(?:/book/|aid=|/novel/\d+/)(\d+)',
+        caseSensitive: false,
+      ).firstMatch(raw);
+      if (urlMatch != null) {
+        return 'WK-${urlMatch.group(1)!.padLeft(5, '0')}';
+      }
+    }
+    final colonIdx = bookId.indexOf(':');
+    final tail = colonIdx >= 0 ? bookId.substring(colonIdx + 1) : bookId;
+    final tailDigits = RegExp(r'(\d+)').allMatches(tail).lastOrNull?.group(1);
+    if (tailDigits != null && tailDigits.isNotEmpty) {
+      return 'WK-${tailDigits.padLeft(5, '0')}';
     }
     return 'LN-${(index + 1).toString().padLeft(4, '0')}';
   }

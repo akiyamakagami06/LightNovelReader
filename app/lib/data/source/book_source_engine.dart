@@ -198,14 +198,18 @@ class BookSourceEngine {
         final rawCover = rule.detailCover.isNotEmpty
             ? _extractFromDoc(doc, rule.detailCover)
             : '';
+        var directAuthor = rule.detailAuthor.isNotEmpty
+            ? _extractFromDoc(doc, rule.detailAuthor)
+                .replaceAll(RegExp(r'\[推一下!?\]|\[举报/报错\]'), '')
+                .trim()
+            : '';
+        if (directAuthor == directTitle) directAuthor = '';
         return [
           RemoteBookSummary(
             sourceId: source.id,
             title: directTitle,
             bookUrl: baseUri.toString(),
-            author: rule.detailAuthor.isNotEmpty
-                ? _extractFromDoc(doc, rule.detailAuthor)
-                : '',
+            author: directAuthor,
             coverUrl: rawCover.isNotEmpty ? _resolveUrl(baseUri, rawCover) : '',
             intro: rule.detailIntro.isNotEmpty
                 ? _extractFromDoc(doc, rule.detailIntro)

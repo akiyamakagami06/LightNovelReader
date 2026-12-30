@@ -12,6 +12,7 @@ import 'bookshelf/bookshelf_page.dart';
 import 'discover/discover_page.dart';
 import 'discover/webview_html_fetcher.dart';
 import 'profile/profile_page.dart';
+import 'reader/reader_page.dart';
 import 'settings/haptics_service.dart';
 import 'theme/app_theme.dart';
 
@@ -69,8 +70,40 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _quickContinueReading() async {
+    AppHaptics.button();
+    final items = await widget.db.getShelfItems();
+    if (!mounted) return;
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('书架还是空的，先导入本地书或去「发现」加入一本吧')),
+      );
+      return;
+    }
+    final sorted = [...items]..sort((a, b) {
+      final ta = a.progress?.updatedAt ?? a.book.updatedAt;
+      final tb = b.progress?.updatedAt ?? b.book.updatedAt;
+      return tb.compareTo(ta);
+    });
+    final target = sorted.first;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => ReaderPage(
+          db: widget.db,
+          book: target.book,
+          sourceEngine: widget.sourceEngine,
+          syncManager: widget.syncManager,
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(() => _shelfRefreshVersion++);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final tokens = AppThemeTokens.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -111,43 +144,100 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         ],
       ),
       bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+        minimum: const EdgeInsets.fromLTRB(18, 0, 18, 12),
         child: ValueListenableBuilder<HapticMotionSettings>(
           valueListenable: AppHaptics.notifier,
           builder: (context, fx, _) {
             final blur = fx.lowPerformanceMode ? 0.0 : fx.glassBlur;
-            final navBar = NavigationBar(
-              height: 64,
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-              selectedIndex: _index,
-              onDestinationSelected: (i) {
-                if (i != _index) AppHaptics.button();
-                setState(() => _index = i);
-              },
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.auto_stories_outlined),
-                  selectedIcon: Icon(Icons.auto_stories_rounded),
-                  label: '书架',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.explore_outlined),
-                  selectedIcon: Icon(Icons.explore_rounded),
-                  label: '发现',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.person_outline_rounded),
-                  selectedIcon: Icon(Icons.person_rounded),
-                  label: '我的',
-                ),
-              ],
+            final dockRow = Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _DockTabButton(
+                      icon: _index == 0
+                          ? Icons.auto_stories_rounded
+                          : Icons.auto_stories_outlined,
+                      label: '书架',
+                      selected: _index == 0,
+                      onTap: () {
+                        if (_index != 0) AppHaptics.button();
+                        setState(() => _index = 0);
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: _DockTabButton(
+                      icon: _index == 1
+                          ? Icons.explore_rounded
+                          : Icons.explore_outlined,
+                      label: '发现',
+                      selected: _index == 1,
+                      onTap: () {
+                        if (_index != 1) AppHaptics.button();
+                        setState(() => _index = 1);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  // Apple Music / Hi-Fi inspired quick-resume pill button
+                  Material(
+                    color: cs.primary,
+                    borderRadius: BorderRadius.circular(14),
+                    elevation: fx.lowPerformanceMode ? 0 : 2,
+                    shadowColor: cs.primary.withValues(alpha: 0.35),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: _quickContinueReading,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.play_arrow_rounded,
+                              size: 17,
+                              color: cs.onPrimary,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              '续读',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: cs.onPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: _DockTabButton(
+                      icon: _index == 2
+                          ? Icons.person_rounded
+                          : Icons.person_outline_rounded,
+                      label: '我的',
+                      selected: _index == 2,
+                      onTap: () {
+                        if (_index != 2) AppHaptics.button();
+                        setState(() => _index = 2);
+                      },
+                    ),
+                  ),
+                ],
+              ),
             );
 
             return Container(
               decoration: BoxDecoration(
                 color: tokens.navSurface.withValues(alpha: fx.glassOpacity),
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(
                   color: tokens.navBorderColor.withValues(
                     alpha: isDark ? 0.55 : 0.9,
@@ -164,16 +254,58 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
+                borderRadius: BorderRadius.circular(22),
                 child: blur > 0.5
                     ? BackdropFilter(
                         filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-                        child: navBar,
+                        child: dockRow,
                       )
-                    : navBar,
+                    : dockRow,
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _DockTabButton extends StatelessWidget {
+  const _DockTabButton({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final color = selected ? cs.primary : cs.onSurfaceVariant;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 21, color: color),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                color: color,
+              ),
+            ),
+          ],
         ),
       ),
     );

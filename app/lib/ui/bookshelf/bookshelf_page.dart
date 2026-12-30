@@ -5,6 +5,7 @@ import '../../data/db/app_database.dart';
 import '../../data/local/local_book_importer.dart';
 import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
+import '../../data/stats/reading_stats_tracker.dart';
 import '../../data/sync/webdav_sync_service.dart';
 import '../reader/reader_page.dart';
 import '../settings/haptics_service.dart';
@@ -19,45 +20,57 @@ import 'vinyl_exlibris_shelf.dart';
 enum ShelfViewMode {
   spine3d(
     id: 'spine3d',
-    label: '立体书架',
-    subtitle: '纤薄回环立体书脊 · 下滑浏览全部书籍',
+    label: '书脊',
+    fullLabel: '立体书架',
     icon: Icons.view_carousel_outlined,
   ),
   filmStrip(
     id: 'filmStrip',
-    label: '一卷胶片',
-    subtitle: '35mm 实体胶片过片展台 · 下滑浏览全部书籍',
+    label: '胶片',
+    fullLabel: '一卷胶片',
     icon: Icons.movie_filter_outlined,
   ),
   vinylExLibris(
     id: 'vinylExLibris',
-    label: '黑胶书票',
-    subtitle: '独家收藏模式 · 黑胶唱片封套 + 藏书票',
+    label: '黑胶',
+    fullLabel: '黑胶书票',
     icon: Icons.album_outlined,
-  ),
-  list(
-    id: 'list',
-    label: '图书列表',
-    subtitle: '极简清爽档案列表 · 直达全部书籍',
-    icon: Icons.view_agenda_outlined,
   );
 
   const ShelfViewMode({
     required this.id,
     required this.label,
-    required this.subtitle,
+    required this.fullLabel,
     required this.icon,
   });
 
   final String id;
   final String label;
-  final String subtitle;
+  final String fullLabel;
   final IconData icon;
 
   static ShelfViewMode fromId(String? id) {
     if (id == 'grid') return filmStrip;
     return values.firstWhere((e) => e.id == id, orElse: () => spine3d);
   }
+}
+
+enum AllBooksLayout {
+  journal(id: 'journal', label: '手账单', icon: Icons.view_agenda_outlined),
+  magazineGrid(id: 'grid', label: '画报格', icon: Icons.grid_view_rounded);
+
+  const AllBooksLayout({
+    required this.id,
+    required this.label,
+    required this.icon,
+  });
+
+  final String id;
+  final String label;
+  final IconData icon;
+
+  static AllBooksLayout fromId(String? id) =>
+      values.firstWhere((e) => e.id == id, orElse: () => journal);
 }
 
 class BookshelfPage extends StatefulWidget {
@@ -80,6 +93,9 @@ class BookshelfPage extends StatefulWidget {
 
 class _BookshelfPageState extends State<BookshelfPage> {
   static const String _viewModeSettingKey = 'shelf.view_mode';
+  static const String _stageOrderSettingKey = 'shelf.stage_order_mode';
+  static const String _stageLimitSettingKey = 'shelf.stage_recent_limit';
+  static const String _allBooksLayoutKey = 'shelf.all_books_layout';
 
   List<ShelfBookItem> _items = const [];
   Map<String, String> _sourceNames = const {};
@@ -87,7 +103,14 @@ class _BookshelfPageState extends State<BookshelfPage> {
   bool _loading = true;
   bool _importing = false;
   bool _syncingCloudShelf = false;
+
   ShelfViewMode _viewMode = ShelfViewMode.spine3d;
+  AllBooksLayout _allBooksLayout = AllBooksLayout.journal;
+  String _stageOrderMode = 'recent'; // 'recent' | 'default'
+  int _stageLimit = 10; // default 10; 0 means all
+
+  int _weeklyMinutes = 0;
+  int _streakDays = 0;
 
   @override
   void initState() {
@@ -99,6 +122,15 @@ class _BookshelfPageState extends State<BookshelfPage> {
     final items = await widget.db.getShelfItems();
     final sources = await widget.db.getBookSources();
     final savedMode = await widget.db.getSetting(_viewModeSettingKey);
+    final savedOrder = await widget.db.getSetting(_stageOrderSettingKey);
+    final savedLimit = await widget.db.getSetting(_stageLimitSettingKey);
+    final savedLayout = await widget.db.getSetting(_allBooksLayoutKey);
+    final dailyMinutes = await ReadingStatsTracker.loadDailyMinutes(widget.db);
+    final weekTotal = ReadingStatsTracker.currentWeekMinutes(
+      dailyMinutes,
+    ).fold<int>(0, (sum, m) => sum + m);
+    final streak = ReadingStatsTracker.consecutiveDays(dailyMinutes);
+
     final names = <String, String>{
       'local': '本地',
       for (final s in sources) s.id: s.name,
@@ -107,8 +139,20 @@ class _BookshelfPageState extends State<BookshelfPage> {
     setState(() {
       _items = items;
       _sourceNames = names;
+      _weeklyMinutes = weekTotal;
+      _streakDays = streak;
       if (savedMode != null) {
         _viewMode = ShelfViewMode.fromId(savedMode);
+      }
+      if (savedLayout != null) {
+        _allBooksLayout = AllBooksLayout.fromId(savedLayout);
+      }
+      if (savedOrder == 'recent' || savedOrder == 'default') {
+        _stageOrderMode = savedOrder!;
+      }
+      final parsedLimit = int.tryParse(savedLimit ?? '');
+      if (parsedLimit != null && parsedLimit >= 0) {
+        _stageLimit = parsedLimit;
       }
       if (_sourceFilter != 'all' &&
           !items.any((i) => i.book.sourceId == _sourceFilter)) {
@@ -118,67 +162,194 @@ class _BookshelfPageState extends State<BookshelfPage> {
     });
   }
 
+  List<ShelfBookItem> _stageItemsFor(List<ShelfBookItem> visible) {
+    if (visible.isEmpty) return const [];
+    final ordered = [...visible];
+    if (_stageOrderMode == 'recent') {
+      ordered.sort((a, b) {
+        final ta = a.progress?.updatedAt ?? a.book.updatedAt;
+        final tb = b.progress?.updatedAt ?? b.book.updatedAt;
+        return tb.compareTo(ta);
+      });
+    }
+    if (_stageLimit > 0 && ordered.length > _stageLimit) {
+      return ordered.take(_stageLimit).toList();
+    }
+    return ordered;
+  }
+
   Future<void> _setViewMode(ShelfViewMode mode) async {
     AppHaptics.button();
     setState(() => _viewMode = mode);
     await widget.db.setSetting(_viewModeSettingKey, mode.id);
   }
 
-  Future<void> _showViewModeSheet() async {
+  Future<void> _setAllBooksLayout(AllBooksLayout layout) async {
     AppHaptics.button();
+    setState(() => _allBooksLayout = layout);
+    await widget.db.setSetting(_allBooksLayoutKey, layout.id);
+  }
+
+  Future<void> _saveStageConfig({String? orderMode, int? limit}) async {
+    final nextOrder = orderMode ?? _stageOrderMode;
+    final nextLimit = limit ?? _stageLimit;
+    setState(() {
+      _stageOrderMode = nextOrder;
+      _stageLimit = nextLimit;
+    });
+    await widget.db.setSetting(_stageOrderSettingKey, nextOrder);
+    await widget.db.setSetting(_stageLimitSettingKey, '$nextLimit');
+  }
+
+  Future<void> _showStageConfigSheet() async {
+    AppHaptics.button();
+    var orderMode = _stageOrderMode;
+    var limit = _stageLimit;
+    final customController = TextEditingController(
+      text: limit > 0 ? '$limit' : '10',
+    );
+
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (context) {
-        final cs = Theme.of(context).colorScheme;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '选择书架陈列模式',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final cs = Theme.of(context).colorScheme;
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  4,
+                  20,
+                  MediaQuery.of(context).viewInsets.bottom + 20,
                 ),
-                const SizedBox(height: 12),
-                for (final mode in ShelfViewMode.values)
-                  ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 2,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '展台显示数量设置',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                    const SizedBox(height: 4),
+                    Text(
+                      '控制上方立体书架 / 胶片 / 黑胶展示的本数（默认最近阅读 10 本），下方「全部书目」始终保留完整藏书。',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
-                    selected: _viewMode == mode,
-                    selectedTileColor: cs.primary.withValues(alpha: 0.10),
-                    leading: Icon(mode.icon),
-                    title: Text(
-                      mode.label,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    const SizedBox(height: 14),
+                    Text(
+                      '排序方式',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurfaceVariant,
+                      ),
                     ),
-                    subtitle: Text(
-                      mode.subtitle,
-                      style: const TextStyle(fontSize: 12),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 10,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('最近阅读优先'),
+                          selected: orderMode == 'recent',
+                          onSelected: (_) {
+                            setSheetState(() => orderMode = 'recent');
+                            _saveStageConfig(orderMode: orderMode);
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('书架默认顺序'),
+                          selected: orderMode == 'default',
+                          onSelected: (_) {
+                            setSheetState(() => orderMode = 'default');
+                            _saveStageConfig(orderMode: orderMode);
+                          },
+                        ),
+                      ],
                     ),
-                    trailing: _viewMode == mode
-                        ? Icon(Icons.check_circle_rounded, color: cs.primary)
-                        : null,
-                    onTap: () {
-                      Navigator.pop(context);
-                      _setViewMode(mode);
-                    },
-                  ),
-              ],
-            ),
-          ),
+                    const SizedBox(height: 16),
+                    Text(
+                      '显示数量（快捷选择）',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final n in const [5, 8, 10, 15, 20, 0])
+                          ChoiceChip(
+                            label: Text(n == 0 ? '全部' : '$n 本'),
+                            selected: limit == n,
+                            onSelected: (_) {
+                              setSheetState(() {
+                                limit = n;
+                                if (n > 0) customController.text = '$n';
+                              });
+                              _saveStageConfig(limit: n);
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      '自定义数量（自由输入任意本数）',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: customController,
+                            keyboardType: TextInputType.number,
+                            decoration: InputDecoration(
+                              hintText: '输入正整数，例如 12',
+                              suffixText: '本',
+                              isDense: true,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton(
+                          onPressed: () {
+                            final parsed = int.tryParse(
+                              customController.text.trim(),
+                            );
+                            if (parsed != null && parsed > 0) {
+                              setSheetState(() => limit = parsed);
+                              _saveStageConfig(limit: parsed);
+                              Navigator.pop(context);
+                            }
+                          },
+                          child: const Text('应用'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
     );
+    customController.dispose();
   }
 
   Future<void> _showSourceFilterSheet() async {
@@ -388,186 +559,252 @@ class _BookshelfPageState extends State<BookshelfPage> {
       ? _items
       : _items.where((i) => i.book.sourceId == _sourceFilter).toList();
 
-  Widget _buildEditorialHeader(BuildContext context, List<ShelfBookItem> visible) {
+  String get _weeklyReadLabel {
+    if (_weeklyMinutes <= 0) return '本周刚开始阅读';
+    if (_weeklyMinutes < 60) return '本周已读 $_weeklyMinutes 分钟';
+    final hours = (_weeklyMinutes / 60).toStringAsFixed(1);
+    return '本周已读 $hours 小时';
+  }
+
+  String get _stageCountLabel {
+    final prefix = _stageOrderMode == 'recent' ? '最近' : '前';
+    return _stageLimit == 0 ? '展示全部' : '$prefix $_stageLimit 本';
+  }
+
+  /// Kinfolk / Leica Magazine Masthead + Hobonichi Weekly Reading Stats
+  Widget _buildMagazineMasthead(
+    BuildContext context,
+    List<ShelfBookItem> visible,
+  ) {
     final cs = Theme.of(context).colorScheme;
     final tokens = AppThemeTokens.of(context);
     final filterLabel = _sourceFilter == 'all'
         ? '全部书籍'
         : (_sourceNames[_sourceFilter] ?? _sourceFilter);
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: tokens.visualStyle == AppVisualStyle.ambient
-            ? LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [tokens.heroGlowStart, tokens.heroGlowMid],
-              )
-            : null,
-      ),
+    return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Top row: 书架 / 02 / PERSONAL ARCHIVE + circular action buttons
+          // Top companion strip: Monet accent dot + weekly reading time + streak pill
           Row(
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '书架',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.4,
-                      color: cs.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '02 / PERSONAL ARCHIVE',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      letterSpacing: 1.5,
-                      fontWeight: FontWeight.w600,
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-              const Spacer(),
-              if (widget.sourceEngine != null) ...[
-                _CircleIconButton(
-                  tooltip: '同步文库云书架',
-                  onTap: _syncingCloudShelf ? null : _syncWenkuCloudShelf,
-                  child: _syncingCloudShelf
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.cloud_download_outlined, size: 20),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: cs.primary,
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(width: 10),
-              ],
-              _CircleIconButton(
-                tooltip: '导入本地 TXT / EPUB',
-                onTap: _importing ? null : _importLocalFile,
-                child: _importing
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.add_rounded, size: 22),
               ),
-            ],
-          ),
-          if (_items.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            // COLLECTION / REGION ———————— ▪ + Mode title
-            Row(
-              children: [
-                Text(
-                  'COLLECTION / REGION',
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _weeklyReadLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 1.6,
-                    color: cs.onSurfaceVariant.withValues(alpha: 0.8),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Container(
-                    height: 0.8,
-                    color: cs.outlineVariant.withValues(alpha: 0.75),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 4,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: cs.onSurface.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(1),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _viewMode.label,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: cs.onSurface,
-              ),
-            ),
-            const SizedBox(height: 12),
-            // Filter capsule + count + mode switcher button
-            Row(
-              children: [
-                Material(
-                  color: tokens.cardSurface.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(999),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: _showSourceFilterSheet,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: tokens.cardBorderColor.withValues(alpha: 0.75),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.folder_outlined,
-                            size: 16,
-                            color: cs.onSurface,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            filterLabel,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: cs.onSurface,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 18,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  '${visible.length} 本',
-                  style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12,
                     fontWeight: FontWeight.w500,
                     color: cs.onSurfaceVariant,
                   ),
                 ),
+              ),
+              if (_streakDays > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '连续 $_streakDays 天',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: cs.primary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Asymmetric Masthead: Serif title on left + minimal underline mode tabs on right
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '藏书志',
+                style: TextStyle(
+                  fontFamily: 'SourceHanSerif',
+                  fontSize: 30,
+                  fontWeight: FontWeight.w700,
+                  height: 1.1,
+                  color: cs.onSurface,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  '${visible.length}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              if (_items.isNotEmpty)
+                Row(
+                  children: [
+                    for (final mode in ShelfViewMode.values)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 14),
+                        child: GestureDetector(
+                          onTap: () => _setViewMode(mode),
+                          child: Container(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: _viewMode == mode
+                                      ? cs.primary
+                                      : Colors.transparent,
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                            child: Text(
+                              mode.label,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: _viewMode == mode
+                                    ? FontWeight.w800
+                                    : FontWeight.w500,
+                                color: _viewMode == mode
+                                    ? cs.onSurface
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Divider(
+            height: 1,
+            color: cs.outlineVariant.withValues(alpha: 0.75),
+          ),
+
+          // Compact utility strip: Source filter + Stage count (Recent 10 / Custom) + Sync/Import
+          if (_items.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _showSourceFilterSheet,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.cardSurface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: tokens.cardBorderColor.withValues(alpha: 0.8),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          filterLabel,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 16,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: _showStageConfigSheet,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.cardSurface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: tokens.cardBorderColor.withValues(alpha: 0.8),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.tune_rounded, size: 14, color: cs.primary),
+                        const SizedBox(width: 5),
+                        Text(
+                          _stageCountLabel,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 const Spacer(),
-                _CircleIconButton(
-                  tooltip: '切换书架陈列模式（立体书架 / 黑胶书票 / 画廊 / 列表）',
-                  onTap: _showViewModeSheet,
-                  child: Icon(_viewMode.icon, size: 19),
+                if (widget.sourceEngine != null)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: '同步文库云书架',
+                    onPressed: _syncingCloudShelf ? null : _syncWenkuCloudShelf,
+                    icon: _syncingCloudShelf
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.cloud_download_outlined, size: 19),
+                  ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: '导入本地 TXT / EPUB',
+                  onPressed: _importing ? null : _importLocalFile,
+                  icon: _importing
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.add_rounded, size: 22),
                 ),
               ],
             ),
@@ -580,13 +817,14 @@ class _BookshelfPageState extends State<BookshelfPage> {
   @override
   Widget build(BuildContext context) {
     final visibleItems = _filteredItems;
+    final stageItems = _stageItemsFor(visibleItems);
     final tokens = AppThemeTokens.of(context);
 
     Widget content = SafeArea(
       bottom: false,
       child: Column(
         children: [
-          _buildEditorialHeader(context, visibleItems),
+          _buildMagazineMasthead(context, visibleItems),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
@@ -596,43 +834,33 @@ class _BookshelfPageState extends State<BookshelfPage> {
                         onRefresh: _handlePullRefresh,
                         child: visibleItems.isEmpty
                             ? const Center(child: Text('该分类下暂无书籍'))
-                            : switch (_viewMode) {
-                                ShelfViewMode.spine3d =>
-                                  _buildStageWithAllBooks(
-                                    items: visibleItems,
-                                    stage: Spine3DShelf(
-                                      items: visibleItems,
+                            : _buildStageWithAllBooks(
+                                items: visibleItems,
+                                stage: switch (_viewMode) {
+                                  ShelfViewMode.spine3d => Spine3DShelf(
+                                      items: stageItems,
                                       onOpen: _openBook,
                                       onOpenDetail: _openBookDetail,
                                       onDelete: _confirmDelete,
                                       sourceEngine: widget.sourceEngine,
                                     ),
-                                  ),
-                                ShelfViewMode.filmStrip =>
-                                  _buildStageWithAllBooks(
-                                    items: visibleItems,
-                                    stage: FilmStripShelf(
-                                      items: visibleItems,
+                                  ShelfViewMode.filmStrip => FilmStripShelf(
+                                      items: stageItems,
                                       onOpen: _openBook,
                                       onOpenDetail: _openBookDetail,
                                       onDelete: _confirmDelete,
                                       sourceEngine: widget.sourceEngine,
                                     ),
-                                  ),
-                                ShelfViewMode.vinylExLibris =>
-                                  _buildStageWithAllBooks(
-                                    items: visibleItems,
-                                    stage: VinylExLibrisShelf(
-                                      items: visibleItems,
+                                  ShelfViewMode.vinylExLibris =>
+                                    VinylExLibrisShelf(
+                                      items: stageItems,
                                       onOpen: _openBook,
                                       onOpenDetail: _openBookDetail,
                                       onDelete: _confirmDelete,
                                       sourceEngine: widget.sourceEngine,
                                     ),
-                                  ),
-                                ShelfViewMode.list =>
-                                  _buildPureBookList(visibleItems),
-                              },
+                                },
+                              ),
                       ),
           ),
         ],
@@ -646,73 +874,167 @@ class _BookshelfPageState extends State<BookshelfPage> {
     return Scaffold(body: content);
   }
 
-  /// Unified two-tier layout matching the reference design:
-  /// Top visual showcase stage (Spine 3D / Art Gallery / Vinyl Ex Libris)
-  /// seamlessly followed below by the clean archival "全部书籍" list.
   Widget _buildStageWithAllBooks({
     required List<ShelfBookItem> items,
     required Widget stage,
   }) {
+    final cs = Theme.of(context).colorScheme;
+    final tokens = AppThemeTokens.of(context);
+
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         SliverToBoxAdapter(child: stage),
-        const SliverToBoxAdapter(
+        // "全部书目" Header with Journal List / Magazine Grid switcher
+        SliverToBoxAdapter(
           child: Padding(
-            padding: EdgeInsets.fromLTRB(20, 26, 20, 10),
-            child: EditorialSectionHeader(
-              index: '02',
-              englishLabel: 'ALL BOOKS',
-              title: '全部书籍',
+            padding: const EdgeInsets.fromLTRB(20, 22, 20, 12),
+            child: Column(
+              children: [
+                Divider(
+                  height: 1,
+                  color: cs.outlineVariant.withValues(alpha: 0.7),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text(
+                      '藏书单',
+                      style: TextStyle(
+                        fontFamily: 'SourceHanSerif',
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${items.length} 本',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: tokens.cardSurface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: tokens.cardBorderColor.withValues(alpha: 0.8),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final layout in AllBooksLayout.values)
+                            GestureDetector(
+                              onTap: () => _setAllBooksLayout(layout),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _allBooksLayout == layout
+                                      ? cs.primary.withValues(alpha: 0.14)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      layout.icon,
+                                      size: 14,
+                                      color: _allBooksLayout == layout
+                                          ? cs.primary
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      layout.label,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: _allBooksLayout == layout
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                        color: _allBooksLayout == layout
+                                            ? cs.primary
+                                            : cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
-        _buildEditorialBookSliverList(items),
-        const SliverToBoxAdapter(child: SizedBox(height: 112)),
+        if (_allBooksLayout == AllBooksLayout.journal)
+          _buildJournalBookSliverList(items)
+        else
+          _buildMagazineBookSliverGrid(items),
+        const SliverToBoxAdapter(child: SizedBox(height: 116)),
       ],
     );
   }
 
-  Widget _buildPureBookList(List<ShelfBookItem> items) {
-    return CustomScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      slivers: [
-        const SliverToBoxAdapter(child: SizedBox(height: 6)),
-        _buildEditorialBookSliverList(items),
-        const SliverToBoxAdapter(child: SizedBox(height: 112)),
-      ],
-    );
-  }
-
-  SliverList _buildEditorialBookSliverList(List<ShelfBookItem> items) {
+  /// Direction 3 Hobonichi Journal Bookplate List ("手账藏书单")
+  SliverList _buildJournalBookSliverList(List<ShelfBookItem> items) {
     return SliverList(
       delegate: SliverChildBuilderDelegate(
         (context, index) {
           final item = items[index];
           final cs = Theme.of(context).colorScheme;
           final tokens = AppThemeTokens.of(context);
-          final code = GalleryBookCover.formatCatalogCode(
-            item.book.id,
-            item.book.isLocal,
-            index,
-          );
-          final progressLabel = item.progress != null && item.chapterCount > 0
+          final author = cleanBookAuthor(item.book.author, item.book.title);
+          final hasProgress = item.progress != null && item.chapterCount > 0;
+          final progressLabel = hasProgress
               ? '${item.progress!.chapterIndex + 1}/${item.chapterCount}'
               : '未读';
 
-          return Column(
-            children: [
-              InkWell(
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: Material(
+              color: tokens.cardSurface,
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
                 onTap: () => _openBookDetail(item),
                 onLongPress: () => _confirmDelete(item),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: tokens.cardBorderColor.withValues(alpha: 0.85),
+                    ),
+                  ),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
+                      // Hobonichi vertical bookmark ribbon stripe
+                      Container(
+                        width: 4,
+                        height: 62,
+                        decoration: BoxDecoration(
+                          color: hasProgress
+                              ? cs.primary
+                              : cs.primary.withValues(alpha: 0.28),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
                       SizedBox(
-                        width: 58,
-                        height: 82,
+                        width: 48,
+                        height: 68,
                         child: GalleryBookCover(
                           coverUrl: item.book.coverUrl,
                           title: item.book.title,
@@ -724,27 +1046,17 @@ class _BookshelfPageState extends State<BookshelfPage> {
                           sourceEngine: widget.sourceEngine,
                         ),
                       ),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              code,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                letterSpacing: 1.1,
-                                fontWeight: FontWeight.w500,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
                               item.book.title,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 16,
+                                fontSize: 15,
                                 fontWeight: FontWeight.w800,
                                 height: 1.25,
                                 color: cs.onSurface,
@@ -752,55 +1064,60 @@ class _BookshelfPageState extends State<BookshelfPage> {
                             ),
                             const SizedBox(height: 5),
                             Text(
-                              item.book.author.isNotEmpty
-                                  ? item.book.author
+                              author.isNotEmpty
+                                  ? author
                                   : (_sourceNames[item.book.sourceId] ??
                                       item.book.sourceId),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: 12,
                                 color: cs.onSurfaceVariant,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Column(
-                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          Material(
-                            color: tokens.cardSurface.withValues(alpha: 0.9),
-                            shape: CircleBorder(
-                              side: BorderSide(
-                                color: tokens.cardBorderColor.withValues(
-                                  alpha: 0.7,
-                                ),
-                              ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
                             ),
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () => _showBookQuickMenu(item),
-                              child: SizedBox(
-                                width: 38,
-                                height: 38,
-                                child: Icon(
-                                  Icons.more_horiz_rounded,
-                                  size: 18,
-                                  color: cs.onSurface,
-                                ),
+                            decoration: BoxDecoration(
+                              color: cs.primary.withValues(
+                                alpha: hasProgress ? 0.14 : 0.06,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              progressLabel,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: hasProgress
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
                               ),
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            progressLabel,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
+                          const SizedBox(height: 4),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            icon: Icon(
+                              Icons.more_horiz_rounded,
+                              size: 18,
                               color: cs.onSurfaceVariant,
                             ),
+                            onPressed: () => _showBookQuickMenu(item),
                           ),
                         ],
                       ),
@@ -808,17 +1125,99 @@ class _BookshelfPageState extends State<BookshelfPage> {
                   ),
                 ),
               ),
-              if (index < items.length - 1)
-                Divider(
-                  height: 1,
-                  indent: 20,
-                  endIndent: 20,
-                  color: cs.outlineVariant.withValues(alpha: 0.55),
-                ),
-            ],
+            ),
           );
         },
         childCount: items.length,
+      ),
+    );
+  }
+
+  /// Direction 2 Kinfolk Two-Column Editorial Magazine Grid ("画报宫格")
+  SliverPadding _buildMagazineBookSliverGrid(List<ShelfBookItem> items) {
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 20,
+          crossAxisSpacing: 16,
+          childAspectRatio: 0.60,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final item = items[index];
+            final cs = Theme.of(context).colorScheme;
+            final author = cleanBookAuthor(item.book.author, item.book.title);
+            final hasProgress = item.progress != null && item.chapterCount > 0;
+            final progressLabel = hasProgress
+                ? '${item.progress!.chapterIndex + 1}/${item.chapterCount}'
+                : '未读';
+
+            return InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => _openBookDetail(item),
+              onLongPress: () => _showBookQuickMenu(item),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: GalleryBookCover(
+                      coverUrl: item.book.coverUrl,
+                      title: item.book.title,
+                      author: item.book.author,
+                      sourceId: item.book.sourceId,
+                      isLocal: item.book.isLocal,
+                      showJacketFrame: false,
+                      sourceEngine: widget.sourceEngine,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    item.book.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'SourceHanSerif',
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          author.isNotEmpty
+                              ? author
+                              : (_sourceNames[item.book.sourceId] ??
+                                  item.book.sourceId),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        progressLabel,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: hasProgress ? cs.primary : cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+          childCount: items.length,
+        ),
       ),
     );
   }
@@ -860,39 +1259,6 @@ class _BookshelfPageState extends State<BookshelfPage> {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({
-    required this.child,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  final Widget child;
-  final String tooltip;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = AppThemeTokens.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: tokens.cardSurface.withValues(alpha: 0.92),
-        shape: CircleBorder(
-          side: BorderSide(
-            color: tokens.cardBorderColor.withValues(alpha: 0.75),
-          ),
-        ),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(width: 40, height: 40, child: Center(child: child)),
         ),
       ),
     );

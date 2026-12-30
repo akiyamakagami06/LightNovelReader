@@ -2,6 +2,22 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 
+/// Scrubs noisy Wenku8 action links (`[推一下!]`, `[举报/报错]`, etc.) and duplicate
+/// book-title strings from legacy cached/parsed author fields.
+String cleanBookAuthor(String rawAuthor, [String bookTitle = '']) {
+  var cleaned = rawAuthor
+      .replaceAll(
+        RegExp(r'\[(?:推一下!?|举报/报错|投推荐票|加入书架|收藏本书|错误举报)\]'),
+        '',
+      )
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (bookTitle.isNotEmpty && cleaned == bookTitle.trim()) {
+    return '';
+  }
+  return cleaned;
+}
+
 /// Editorial numbered section divider:
 /// `01 / TONAL PALETTE ———————— ▪`
 class EditorialSectionHeader extends StatelessWidget {
@@ -116,7 +132,8 @@ class EditorialBackButton extends StatelessWidget {
   }
 }
 
-/// Subtle architectural paper grid background for appearance & settings pages.
+/// Clean, grid-free soft ambient backdrop for main pages & settings
+/// (replaces the drafting grid paper with a serene, understated top light wash).
 class EditorialGridBackground extends StatelessWidget {
   const EditorialGridBackground({
     super.key,
@@ -130,38 +147,18 @@ class EditorialGridBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = AppThemeTokens.of(context);
-    return CustomPaint(
-      painter: _SubtleGridPainter(
-        color: tokens.gridLineColor,
-        spacing: gridSpacing,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: const Alignment(0, 0.45),
+          colors: [
+            tokens.heroGlowStart.withValues(alpha: 0.35),
+            tokens.pageBackground,
+          ],
+        ),
       ),
       child: child,
     );
-  }
-}
-
-class _SubtleGridPainter extends CustomPainter {
-  const _SubtleGridPainter({required this.color, required this.spacing});
-
-  final Color color;
-  final double spacing;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 0.7;
-
-    for (double x = spacing; x < size.width; x += spacing) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
-    }
-    for (double y = spacing; y < size.height; y += spacing) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SubtleGridPainter oldDelegate) {
-    return oldDelegate.color != color || oldDelegate.spacing != spacing;
   }
 }

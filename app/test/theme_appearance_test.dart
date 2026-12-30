@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:light_novel_reader/ui/theme/app_theme.dart';
+import 'package:light_novel_reader/ui/widgets/book_cover_image.dart';
+import 'package:light_novel_reader/ui/widgets/editorial_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -39,5 +41,40 @@ void main() {
         }
       }
     }
+  });
+
+  test('formatCatalogCode extracts real Wenku8 ID instead of source 8', () {
+    expect(
+      GalleryBookCover.formatCatalogCode(
+        'wenku8_web:https://www.wenku8.net/book/692.htm',
+        false,
+        0,
+        localPath: 'https://www.wenku8.net/book/692.htm',
+      ),
+      'WK-00692',
+    );
+    expect(
+      GalleryBookCover.formatCatalogCode(
+        'wenku8_web:2969',
+        false,
+        1,
+      ),
+      'WK-02969',
+    );
+    expect(
+      GalleryBookCover.formatCatalogCode('local:abc', true, 2),
+      'LOC-003',
+    );
+  });
+
+  test('cleanBookAuthor strips Wenku8 action links and duplicate titles', () {
+    expect(
+      cleanBookAuthor('电波女与青春男[推一下!] [举报/报错]', '电波女与青春男'),
+      '',
+    );
+    expect(
+      cleanBookAuthor('入间人间 [推一下!] [举报/报错]', '电波女与青春男'),
+      '入间人间',
+    );
   });
 }

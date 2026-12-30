@@ -7,6 +7,7 @@ import '../../data/source/book_source_engine.dart';
 import '../settings/haptics_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/book_cover_image.dart';
+import '../widgets/editorial_widgets.dart';
 
 /// Signature collector mode: "黑胶书票" (Vinyl Record Sleeve + Ex Libris Bookplate).
 /// Each light novel is displayed as a tactile collector's album sleeve with a
@@ -71,6 +72,7 @@ class _VinylExLibrisShelfState extends State<VinylExLibrisShelf> {
       active.book.id,
       active.book.isLocal,
       activeIndex,
+      localPath: active.book.localPath,
     );
 
     return Column(
@@ -148,6 +150,7 @@ class _VinylExLibrisShelfState extends State<VinylExLibrisShelf> {
                                 item.book.id,
                                 item.book.isLocal,
                                 index,
+                                localPath: item.book.localPath,
                               ),
                               sourceEngine: widget.sourceEngine,
                             ),
@@ -231,16 +234,24 @@ class _VinylExLibrisShelfState extends State<VinylExLibrisShelf> {
                     ),
                   ),
                   const SizedBox(height: 5),
-                  Text(
-                    active.progress?.chapterTitle.isNotEmpty == true
-                        ? '上次停在 · ${active.progress!.chapterTitle}'
-                        : '${active.book.author.isNotEmpty ? '${active.book.author} · ' : ''}共 ${active.chapterCount} 章',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: cs.onSurfaceVariant,
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final author = cleanBookAuthor(
+                        active.book.author,
+                        active.book.title,
+                      );
+                      return Text(
+                        active.progress?.chapterTitle.isNotEmpty == true
+                            ? '上次停在 · ${active.progress!.chapterTitle}'
+                            : '${author.isNotEmpty ? '$author · ' : ''}共 ${active.chapterCount} 章',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 14),
                   Row(

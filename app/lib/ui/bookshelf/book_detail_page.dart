@@ -402,6 +402,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                         book.id,
                                         book.isLocal,
                                         0,
+                                        localPath: book.localPath,
                                       ),
                                   showJacketFrame:
                                       tokens.visualStyle !=
@@ -424,21 +425,30 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                             height: 1.25,
                                           ),
                                     ),
-                                    if (book.author.isNotEmpty) ...[
+                                    if (cleanBookAuthor(
+                                      book.author,
+                                      book.title,
+                                    ).isNotEmpty) ...[
                                       const SizedBox(height: 6),
                                       InkWell(
                                         borderRadius: BorderRadius.circular(8),
                                         onTap: widget.remoteSummary != null
-                                            ? () => Navigator.of(
-                                                context,
-                                              ).pop(book.author)
+                                            ? () => Navigator.of(context).pop(
+                                                cleanBookAuthor(
+                                                  book.author,
+                                                  book.title,
+                                                ),
+                                              )
                                             : null,
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             Flexible(
                                               child: Text(
-                                                book.author,
+                                                cleanBookAuthor(
+                                                  book.author,
+                                                  book.title,
+                                                ),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(

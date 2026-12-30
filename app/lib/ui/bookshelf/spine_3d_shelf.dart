@@ -7,6 +7,7 @@ import '../../data/source/book_source_engine.dart';
 import '../settings/haptics_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/book_cover_image.dart';
+import '../widgets/editorial_widgets.dart';
 
 /// True 3-face isometric standing book-spine shelf:
 /// - Ultra-slim Japanese bunko spine (`17px` wide)
@@ -20,14 +21,14 @@ class Spine3DShelf extends StatefulWidget {
     required this.items,
     required this.onOpen,
     required this.onOpenDetail,
-    required this.onDelete,
+    this.onDelete,
     this.sourceEngine,
   });
 
   final List<ShelfBookItem> items;
   final ValueChanged<ShelfBookItem> onOpen;
   final ValueChanged<ShelfBookItem> onOpenDetail;
-  final ValueChanged<ShelfBookItem> onDelete;
+  final ValueChanged<ShelfBookItem>? onDelete;
   final BookSourceEngine? sourceEngine;
 
   @override
@@ -217,25 +218,10 @@ class _Spine3DShelfState extends State<Spine3DShelf>
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
               Row(
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  TextButton.icon(
-                    onPressed: () {
-                      AppHaptics.button();
-                      widget.onOpenDetail(active);
-                    },
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    icon: const Icon(Icons.menu_book_outlined, size: 15),
-                    label: const Text('详情与目录', style: TextStyle(fontSize: 12.5)),
-                  ),
-                  const Spacer(),
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     onPressed: total > 1
@@ -296,6 +282,7 @@ class _Spine3DShelfState extends State<Spine3DShelf>
     final y = 90.0 - 54.0 * focus;
 
     return Positioned(
+      key: ValueKey('spine-slot-$slot'),
       left: x,
       top: y,
       child: GestureDetector(
@@ -307,10 +294,12 @@ class _Spine3DShelfState extends State<Spine3DShelf>
             _animateToSlot(slot);
           }
         },
-        onLongPress: () {
-          AppHaptics.longPress();
-          widget.onDelete(item);
-        },
+        onLongPress: widget.onDelete == null
+            ? null
+            : () {
+                AppHaptics.longPress();
+                widget.onDelete!(item);
+              },
         child: _True3DStandingBook(
           item: item,
           index: bookIndex,
@@ -325,17 +314,20 @@ class _Spine3DShelfState extends State<Spine3DShelf>
 
   String _subtitleFor(ShelfBookItem item) {
     final parts = <String>[];
-    if (item.book.author.isNotEmpty) {
-      parts.add(item.book.author);
+    final author = cleanBookAuthor(item.book.author, item.book.title);
+    if (author.isNotEmpty) {
+      parts.add(author);
     }
     if (item.progress?.chapterTitle.isNotEmpty == true) {
       parts.add(item.progress!.chapterTitle);
-    } else {
+    } else if (item.chapterCount > 0) {
       parts.add(
         item.book.isLocal
             ? '本地藏书 · ${item.chapterCount} 章'
             : '共 ${item.chapterCount} 章',
       );
+    } else if (item.book.intro.trim().isNotEmpty) {
+      parts.add(item.book.intro.trim());
     }
     return parts.join(' · ');
   }
@@ -381,6 +373,7 @@ class _True3DStandingBook extends StatelessWidget {
       item.book.id,
       item.book.isLocal,
       index,
+      localPath: item.book.localPath,
     );
 
     return SizedBox(

@@ -5,6 +5,7 @@ import '../../data/source/book_source_engine.dart';
 import '../settings/haptics_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/book_cover_image.dart';
+import '../widgets/editorial_widgets.dart';
 
 /// Theme-harmonious 35mm translucent archival film-strip shelf ("一卷胶片"):
 /// Instead of a jarring pitch-black bar, the film strip uses a soft,
@@ -100,6 +101,7 @@ class _FilmStripShelfState extends State<FilmStripShelf> {
       active.book.id,
       active.book.isLocal,
       activeIndex,
+      localPath: active.book.localPath,
     );
 
     // Soft theme-matched archival acetate strip (warm frosted ivory in Light,
@@ -145,6 +147,7 @@ class _FilmStripShelfState extends State<FilmStripShelf> {
                 item.book.id,
                 item.book.isLocal,
                 index,
+                localPath: item.book.localPath,
               );
 
               return GestureDetector(
@@ -218,16 +221,27 @@ class _FilmStripShelfState extends State<FilmStripShelf> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            active.book.author.isNotEmpty
-                                ? '${active.book.author} · ${active.progress?.chapterTitle.isNotEmpty == true ? active.progress!.chapterTitle : '共 ${active.chapterCount} 章'}'
-                                : '共 ${active.chapterCount} 章',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: cs.onSurfaceVariant,
-                            ),
+                          Builder(
+                            builder: (context) {
+                              final author = cleanBookAuthor(
+                                active.book.author,
+                                active.book.title,
+                              );
+                              final tail =
+                                  active.progress?.chapterTitle.isNotEmpty ==
+                                          true
+                                      ? active.progress!.chapterTitle
+                                      : '共 ${active.chapterCount} 章';
+                              return Text(
+                                author.isNotEmpty ? '$author · $tail' : tail,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ),
@@ -260,25 +274,10 @@ class _FilmStripShelfState extends State<FilmStripShelf> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Row(
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  TextButton.icon(
-                    onPressed: () {
-                      AppHaptics.button();
-                      widget.onOpenDetail(active);
-                    },
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    icon: const Icon(Icons.menu_book_outlined, size: 15),
-                    label: const Text('详情与目录', style: TextStyle(fontSize: 12.5)),
-                  ),
-                  const Spacer(),
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     onPressed: _canLoop ? () => _step(-1) : null,

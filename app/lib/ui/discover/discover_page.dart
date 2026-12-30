@@ -7,6 +7,7 @@ import '../../data/source/book_source_rule.dart';
 import '../../data/sync/webdav_sync_service.dart';
 import '../account/account_center_page.dart';
 import '../bookshelf/book_detail_page.dart';
+import '../bookshelf/spine_3d_shelf.dart';
 import '../theme/app_theme.dart';
 import '../widgets/book_cover_image.dart';
 import '../widgets/editorial_widgets.dart';
@@ -41,6 +42,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   List<RemoteBookSummary> _results = const [];
   bool _loading = false;
   bool _isSearchMode = false;
+  bool _show3DShelf = true;
   int _page = 1;
   String? _error;
 
@@ -372,33 +374,131 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         ),
                       ),
                     )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 112),
-                      itemCount: _results.length +
-                          (!_isSearchMode && _results.isNotEmpty ? 1 : 0),
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
-                      itemBuilder: (context, index) {
-                        if (index == _results.length) {
-                          return Center(
-                            child: TextButton(
-                              onPressed: _loading || _selectedFeedName == null
-                                  ? null
-                                  : () => _loadFeed(
-                                        _selectedFeedName!,
-                                        page: _page + 1,
+                  : CustomScrollView(
+                      slivers: [
+                        if (_show3DShelf && _results.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Spine3DShelf(
+                                items: [
+                                  for (var i = 0; i < _results.length; i++)
+                                    ShelfBookItem(
+                                      book: Book(
+                                        id: '${_results[i].sourceId}:${_results[i].bookUrl}',
+                                        sourceId: _results[i].sourceId,
+                                        title: _results[i].title,
+                                        author: cleanBookAuthor(
+                                          _results[i].author,
+                                          _results[i].title,
+                                        ),
+                                        coverUrl: _results[i].coverUrl,
+                                        intro: _results[i].intro,
+                                        localPath: _results[i].bookUrl,
+                                        inShelf: false,
+                                        updatedAt: 0,
                                       ),
-                              child: Text(_loading ? '加载中…' : '加载下一页'),
+                                      chapterCount: 0,
+                                    ),
+                                ],
+                                onOpen: (shelfItem) {
+                                  final idx = _results.indexWhere(
+                                    (r) =>
+                                        '${r.sourceId}:${r.bookUrl}' ==
+                                        shelfItem.book.id,
+                                  );
+                                  if (idx >= 0) _openBookDetail(_results[idx]);
+                                },
+                                onOpenDetail: (shelfItem) {
+                                  final idx = _results.indexWhere(
+                                    (r) =>
+                                        '${r.sourceId}:${r.bookUrl}' ==
+                                        shelfItem.book.id,
+                                  );
+                                  if (idx >= 0) _openBookDetail(_results[idx]);
+                                },
+                                sourceEngine: widget.engine,
+                              ),
                             ),
-                          );
-                        }
-                        final item = _results[index];
-                        return _DiscoverBookCard(
-                          item: item,
-                          rankIndex: _isSearchMode ? null : index + 1,
-                          engine: widget.engine,
-                          onTap: () => _openBookDetail(item),
-                        );
-                      },
+                          ),
+                        if (_show3DShelf && _results.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                18,
+                                12,
+                                18,
+                                10,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Divider(
+                                    height: 1,
+                                    color: scheme.outlineVariant.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    _isSearchMode
+                                        ? '搜索结果'
+                                        : (_selectedFeedName ?? '榜单书目'),
+                                    style: TextStyle(
+                                      fontFamily: 'SourceHanSerif',
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w700,
+                                      color: scheme.onSurface,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(18, 4, 18, 112),
+                          sliver: SliverList(
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) {
+                                if (index == _results.length) {
+                                  return Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Center(
+                                      child: TextButton(
+                                        onPressed: _loading ||
+                                                _selectedFeedName == null
+                                            ? null
+                                            : () => _loadFeed(
+                                                  _selectedFeedName!,
+                                                  page: _page + 1,
+                                                ),
+                                        child: Text(
+                                          _loading ? '加载中…' : '加载下一页',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+                                final item = _results[index];
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: _DiscoverBookCard(
+                                    item: item,
+                                    rankIndex:
+                                        _isSearchMode ? null : index + 1,
+                                    engine: widget.engine,
+                                    onTap: () => _openBookDetail(item),
+                                  ),
+                                );
+                              },
+                              childCount: _results.length +
+                                  (!_isSearchMode && _results.isNotEmpty
+                                      ? 1
+                                      : 0),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
         ),
       ],
@@ -410,24 +510,38 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 10),
             const Text(
               '发现',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-            ),
-            Text(
-              '01 / DISCOVER & RANKING',
               style: TextStyle(
-                fontSize: 10,
-                letterSpacing: 1.4,
-                color: scheme.onSurfaceVariant,
+                fontFamily: 'SourceHanSerif',
+                fontSize: 25,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: _show3DShelf ? '切换纯列表视图' : '开启立体书架展示',
+            onPressed: () => setState(() => _show3DShelf = !_show3DShelf),
+            icon: Icon(
+              _show3DShelf
+                  ? Icons.view_agenda_outlined
+                  : Icons.view_carousel_outlined,
+            ),
+          ),
           if (_selected != null)
             TextButton.icon(
               onPressed: _handleAccountAction,
@@ -543,10 +657,10 @@ class _DiscoverBookCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (item.author.isNotEmpty) ...[
+                  if (cleanBookAuthor(item.author, item.title).isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
-                      item.author,
+                      cleanBookAuthor(item.author, item.title),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
