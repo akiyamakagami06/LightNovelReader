@@ -7,6 +7,7 @@ import '../../data/db/app_database.dart';
 import '../../data/local/local_book_importer.dart';
 import '../../data/models.dart';
 import '../../data/source/book_source_engine.dart';
+import '../../data/source/wenku_native_service.dart';
 import '../../data/stats/reading_stats_tracker.dart';
 import '../../data/sync/webdav_sync_service.dart';
 import '../reader/reader_page.dart';
@@ -472,29 +473,121 @@ class _BookshelfPageState extends State<BookshelfPage> {
   }
 
   Future<void> _confirmDelete(ShelfBookItem item) async {
+    final book = item.book;
+    final aid = (!book.isLocal && book.sourceId == 'wenku8_web')
+        ? WenkuNativeService.extractAid(book.localPath)
+        : null;
+    final canRemoveWenkuCloud =
+        aid != null &&
+        widget.sourceEngine != null &&
+        await widget.sourceEngine!.hasCookie('wenku8_web');
+    if (!mounted) return;
+
+    var keepProgress = true;
+    var clearCacheFiles = true;
+    var removeWenkuCloud = false;
+
     final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('移出书架'),
-        content: Text('确定要删除《${item.book.title}》以及它的本地缓存文件吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('移出书架'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (book.isLocal) ...[
+                Text(
+                  '确定将《${book.title}》移出书架并清理 App 内置副本吗？',
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '不会删除你手机里原本保存的 TXT / EPUB 原文件。',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('保留阅读进度与书签'),
+                  subtitle: const Text('以后重新导入同一文件可自动续读'),
+                  value: keepProgress,
+                  onChanged: (v) =>
+                      setDialogState(() => keepProgress = v ?? true),
+                ),
+              ] else ...[
+                Text('选择《${book.title}》的移出方式：'),
+                const SizedBox(height: 8),
+                if (canRemoveWenkuCloud)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: const Text('同时移出文库云端书架'),
+                    subtitle: const Text('不勾选则仅移出本地书架'),
+                    value: removeWenkuCloud,
+                    onChanged: (v) =>
+                        setDialogState(() => removeWenkuCloud = v ?? false),
+                  ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('同时清理本书已缓存的章节'),
+                  subtitle: const Text('取消勾选可保留离线缓存'),
+                  value: clearCacheFiles,
+                  onChanged: (v) =>
+                      setDialogState(() => clearCacheFiles = v ?? true),
+                ),
+              ],
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
-          ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('移出'),
+            ),
+          ],
+        ),
       ),
     );
-    if (ok == true) {
-      await widget.importer.removeBookAndFiles(item.book);
-      if (widget.syncManager != null) {
-        unawaited(widget.syncManager!.syncSilentlyIfEnabled());
+    if (ok != true) return;
+
+    await widget.importer.removeBookAndFiles(
+      book,
+      keepProgress: book.isLocal && keepProgress,
+      clearCacheFiles: clearCacheFiles,
+    );
+
+    String? cloudNotice;
+    if (removeWenkuCloud && aid != null && widget.sourceEngine != null) {
+      try {
+        final sources = await widget.db.getBookSources();
+        final wenku = sources.where((s) => s.id == 'wenku8_web').firstOrNull;
+        if (wenku != null) {
+          cloudNotice = await WenkuNativeService(
+            widget.sourceEngine!,
+          ).removeFromCloudShelf(wenku, aid);
+        }
+      } catch (e) {
+        cloudNotice =
+            '本地已移出，但文库云端移出失败：${'$e'.replaceFirst('FormatException: ', '')}';
       }
-      await _reload();
+    }
+
+    if (widget.syncManager != null) {
+      unawaited(widget.syncManager!.syncSilentlyIfEnabled());
+    }
+    await _reload();
+    if (cloudNotice != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(cloudNotice)),
+      );
     }
   }
 

@@ -261,8 +261,12 @@ class AppDatabase {
   }
 
   /// Soft-deletes a book with a tombstone timestamp so WebDAV sync propagates
-  /// the removal instead of resurrecting it, while clearing cached chapters.
-  Future<void> markBookDeleted(String bookId, {int? deletedAt}) async {
+  /// the removal instead of resurrecting it, optionally clearing cached chapters.
+  Future<void> markBookDeleted(
+    String bookId, {
+    int? deletedAt,
+    bool clearChapters = true,
+  }) async {
     final now = deletedAt ?? DateTime.now().millisecondsSinceEpoch;
     await _db.transaction((txn) async {
       await txn.update(
@@ -271,7 +275,9 @@ class AppDatabase {
         where: 'id = ?',
         whereArgs: [bookId],
       );
-      await txn.delete('chapters', where: 'book_id = ?', whereArgs: [bookId]);
+      if (clearChapters) {
+        await txn.delete('chapters', where: 'book_id = ?', whereArgs: [bookId]);
+      }
     });
   }
 

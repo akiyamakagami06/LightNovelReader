@@ -285,4 +285,51 @@ void main() {
     expect(parsed.chapters.first.title, '第一章 相遇');
     expect(parsed.chapters.first.content, contains('在樱花飘落的坂道上'));
   });
+
+  test('Local book removal with keepProgress preserves progress on re-import', () async {
+    final tempDir = await Directory.systemTemp.createTemp('lnr_keep_prog_');
+    final db = await AppDatabase.openAt(
+      p.join(tempDir.path, 'app.db'),
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(() async {
+      await db.close();
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    final importer = LocalBookImporter(
+      db: db,
+      storageRootProvider: () async => tempDir,
+    );
+    final rawBytes = Uint8List.fromList(
+      utf8.encode('第一章 起始\n正文一。\n\n第二章 延续\n正文二。'),
+    );
+    final book = await importer.importBytes(
+      fileName: '进度保留.txt',
+      bytes: rawBytes,
+    );
+    await db.upsertProgress(
+      ReadingProgress(
+        bookId: book.id,
+        chapterIndex: 1,
+        charOffset: 18,
+        chapterTitle: '第二章 延续',
+        updatedAt: 9000,
+      ),
+    );
+
+    await importer.removeBookAndFiles(book, keepProgress: true);
+    expect(await db.getShelfBooks(), isEmpty);
+    expect(await Directory(book.localPath).exists(), isFalse);
+
+    // Re-importing the same TXT restores it to shelf with previous progress intact.
+    final reimported = await importer.importBytes(
+      fileName: '进度保留.txt',
+      bytes: rawBytes,
+    );
+    final restoredProgress = await db.getProgress(reimported.id);
+    expect((await db.getShelfBooks()).length, 1);
+    expect(restoredProgress?.chapterIndex, 1);
+    expect(restoredProgress?.charOffset, 18);
+  });
 }

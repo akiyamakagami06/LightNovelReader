@@ -136,6 +136,44 @@ class WenkuNativeService {
     return _extractNoticeMessage(html, fallback: '已提交云端收藏请求');
   }
 
+  /// Removes a book from Wenku8 cloud bookcase by locating its `delid=` link
+  /// on the user's bookcase page and submitting the removal request.
+  Future<String> removeFromCloudShelf(BookSource source, int aid) async {
+    final base = source.baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final shelfUri = Uri.parse('$base/bookcase.php');
+    final (html, baseUri) = await engine.fetchHtmlForSource(source, shelfUri);
+    final doc = html_parser.parse(html);
+
+    final bookMatch = RegExp(
+      '(?:/book/$aid\\.htm|\\b(?:aid|bid|id)=$aid(?:&|\$))',
+      caseSensitive: false,
+    );
+
+    Uri? deleteUri;
+    for (final row in doc.querySelectorAll('tr')) {
+      final links = row.querySelectorAll('a[href]');
+      final hasTargetBook = links.any(
+        (a) => bookMatch.hasMatch((a.attributes['href'] ?? '').trim()),
+      );
+      if (!hasTargetBook) continue;
+      for (final a in links) {
+        final href = (a.attributes['href'] ?? '').trim();
+        final lower = href.toLowerCase();
+        if (lower.contains('delid=') || lower.contains('delbookcase')) {
+          deleteUri = baseUri.resolve(href);
+          break;
+        }
+      }
+      if (deleteUri != null) break;
+    }
+
+    if (deleteUri == null) {
+      return '文库云端书架中未找到该书（可能已移出）';
+    }
+    final (delHtml, _) = await engine.fetchHtmlForSource(source, deleteUri);
+    return _extractNoticeMessage(delHtml, fallback: '已从文库云端书架移出');
+  }
+
   /// Native daily active check-in: refreshes Wenku8 user page and reports
   /// current score/experience/daily votes without jumping to a web page.
   Future<({WenkuProfile profile, String message})> dailyCheckIn(

@@ -113,9 +113,17 @@ class LocalBookImporter {
     return book;
   }
 
-  Future<void> removeBookAndFiles(Book book) async {
+  Future<void> removeBookAndFiles(
+    Book book, {
+    bool keepProgress = false,
+    bool clearCacheFiles = true,
+  }) async {
     if (book.isLocal) {
-      await db.deleteBook(book.id);
+      if (keepProgress) {
+        await db.markBookDeleted(book.id, clearChapters: true);
+      } else {
+        await db.deleteBook(book.id);
+      }
       if (book.localPath.isNotEmpty) {
         final dir = Directory(book.localPath);
         if (await dir.exists()) {
@@ -123,7 +131,19 @@ class LocalBookImporter {
         }
       }
     } else {
-      await db.markBookDeleted(book.id);
+      if (clearCacheFiles) {
+        final chapters = await db.getChapters(book.id);
+        for (final ch in chapters) {
+          if (ch.cachedPath.isEmpty) continue;
+          try {
+            final file = File(ch.cachedPath);
+            if (await file.exists()) {
+              await file.delete();
+            }
+          } catch (_) {}
+        }
+      }
+      await db.markBookDeleted(book.id, clearChapters: clearCacheFiles);
     }
   }
 }
