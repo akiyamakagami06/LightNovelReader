@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:charset/charset.dart';
+
 class ParsedLocalChapter {
   const ParsedLocalChapter({
     required this.volumeName,
@@ -60,7 +62,11 @@ class TxtParser {
     try {
       return utf8.decode(bytes, allowMalformed: false);
     } catch (_) {
-      return utf8.decode(bytes, allowMalformed: true);
+      try {
+        return gbk.decode(bytes, allowMalformed: true);
+      } catch (_) {
+        return utf8.decode(bytes, allowMalformed: true);
+      }
     }
   }
 

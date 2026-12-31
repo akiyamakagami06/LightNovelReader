@@ -11,6 +11,7 @@ class Book {
     this.localPath = '',
     this.inShelf = true,
     required this.updatedAt,
+    this.deleted = false,
   });
 
   final String id;
@@ -22,6 +23,7 @@ class Book {
   final String localPath;
   final bool inShelf;
   final int updatedAt;
+  final bool deleted;
 
   bool get isLocal => sourceId == 'local';
 
@@ -33,6 +35,7 @@ class Book {
     String? localPath,
     bool? inShelf,
     int? updatedAt,
+    bool? deleted,
   }) => Book(
     id: id,
     sourceId: sourceId,
@@ -43,6 +46,7 @@ class Book {
     localPath: localPath ?? this.localPath,
     inShelf: inShelf ?? this.inShelf,
     updatedAt: updatedAt ?? this.updatedAt,
+    deleted: deleted ?? this.deleted,
   );
 
   Map<String, Object?> toMap() => {
@@ -55,6 +59,7 @@ class Book {
     'local_path': localPath,
     'in_shelf': inShelf ? 1 : 0,
     'updated_at': updatedAt,
+    'deleted': deleted ? 1 : 0,
   };
 
   factory Book.fromMap(Map<String, Object?> map) => Book(
@@ -67,6 +72,7 @@ class Book {
     localPath: (map['local_path'] as String?) ?? '',
     inShelf: (map['in_shelf'] as int? ?? 0) == 1,
     updatedAt: map['updated_at']! as int,
+    deleted: (map['deleted'] as int? ?? 0) == 1,
   );
 }
 

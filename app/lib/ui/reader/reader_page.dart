@@ -56,17 +56,22 @@ class _ReaderPageState extends State<ReaderPage> {
   List<Chapter> _chapters = const [];
   int _currentIndex = 0;
   int _currentPage = 0;
+  int _pendingRestoreCharOffset = 0;
+  List<ReaderPageSlice> _lastPages = const [];
   bool _jumpToLastPageAfterLoad = false;
+  bool _hasUnsyncedProgress = false;
   String _content = '';
   bool _loading = true;
   bool _showHud = false;
   ReaderSettings _settings = const ReaderSettings();
   Timer? _readingMinuteTimer;
+  Timer? _scrollSaveDebounce;
 
   @override
   void initState() {
     super.initState();
     SakuraTapOverlay.enterReader();
+    _scrollController.addListener(_onScrollPositionChanged);
     _initReader();
     _readingMinuteTimer = Timer.periodic(
       const Duration(minutes: 1),
@@ -78,9 +83,102 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     SakuraTapOverlay.exitReader();
     _readingMinuteTimer?.cancel();
+    _scrollSaveDebounce?.cancel();
+    _scrollController.removeListener(_onScrollPositionChanged);
+    if (_hasUnsyncedProgress && widget.syncManager != null) {
+      unawaited(widget.syncManager!.syncSilentlyIfEnabled());
+    }
     _scrollController.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _onScrollPositionChanged() {
+    if (_loading ||
+        _settings.pageTurnMode.isPaged ||
+        _content.isEmpty ||
+        _chapters.isEmpty ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    _scrollSaveDebounce?.cancel();
+    _scrollSaveDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted || !_scrollController.hasClients || _content.isEmpty) return;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent <= 0) return;
+      final ratio = (_scrollController.offset / maxExtent).clamp(0.0, 1.0);
+      final offset = (ratio * _content.length).round();
+      unawaited(_saveInChapterOffset(offset));
+    });
+  }
+
+  int _charOffsetForPage(List<ReaderPageSlice> pages, int pageIndex) {
+    if (pages.isEmpty || pageIndex <= 0) return 0;
+    final limit = pageIndex.clamp(0, pages.length);
+    var offset = 0;
+    for (var i = 0; i < limit; i++) {
+      for (final block in pages[i].blocks) {
+        if (!block.isHeader && !block.isImage) {
+          offset += block.text.length;
+        }
+      }
+    }
+    return offset;
+  }
+
+  int _pageIndexForCharOffset(List<ReaderPageSlice> pages, int targetOffset) {
+    if (pages.isEmpty || targetOffset <= 0) return 0;
+    var acc = 0;
+    for (var i = 0; i < pages.length; i++) {
+      var pageChars = 0;
+      for (final block in pages[i].blocks) {
+        if (!block.isHeader && !block.isImage) {
+          pageChars += block.text.length;
+        }
+      }
+      if (acc + pageChars > targetOffset) {
+        return i;
+      }
+      acc += pageChars;
+    }
+    return pages.length - 1;
+  }
+
+  Future<List<Chapter>> _recoverLocalChaptersFromDisk() async {
+    if (!widget.book.isLocal || widget.book.localPath.isEmpty) {
+      return const [];
+    }
+    final chaptersDir = Directory(p.join(widget.book.localPath, 'chapters'));
+    if (!await chaptersDir.exists()) return const [];
+    final indexed = <(int, File)>[];
+    final namePattern = RegExp(r'^c(\d+)\.txt$', caseSensitive: false);
+    await for (final entity in chaptersDir.list()) {
+      if (entity is! File) continue;
+      final m = namePattern.firstMatch(p.basename(entity.path));
+      if (m == null) continue;
+      final idx = int.tryParse(m.group(1)!);
+      if (idx != null) indexed.add((idx, entity));
+    }
+    if (indexed.isEmpty) return const [];
+    indexed.sort((a, b) => a.$1.compareTo(b.$1));
+    final recovered = <Chapter>[];
+    for (var i = 0; i < indexed.length; i++) {
+      final file = indexed[i].$2;
+      final bytesLen = await file.length();
+      recovered.add(
+        Chapter(
+          id: '${widget.book.id}:$i',
+          bookId: widget.book.id,
+          volumeName: '正文',
+          chapterIndex: i,
+          title: '第 ${i + 1} 节',
+          cachedPath: file.path,
+          cachedBytes: bytesLen,
+        ),
+      );
+    }
+    await widget.db.replaceChapters(widget.book.id, recovered);
+    return recovered;
   }
 
   Future<void> _initReader() async {
@@ -89,6 +187,9 @@ class _ReaderPageState extends State<ReaderPage> {
     await AppHaptics.load(widget.db);
     final settings = await ReaderSettings.load(widget.db);
     var chapters = await widget.db.getChapters(widget.book.id);
+    if (chapters.isEmpty && widget.book.isLocal) {
+      chapters = await _recoverLocalChaptersFromDisk();
+    }
     // If an online book was synced from Wenku8 cloud shelf without chapters yet, fetch TOC on demand.
     if (chapters.isEmpty &&
         !widget.book.isLocal &&
@@ -144,6 +245,12 @@ class _ReaderPageState extends State<ReaderPage> {
     final saved = await widget.db.getProgress(widget.book.id);
     final startIdx = (widget.initialChapterIndex ?? saved?.chapterIndex ?? 0)
         .clamp(0, chapters.isEmpty ? 0 : chapters.length - 1);
+    final initialCharOffset =
+        (widget.initialChapterIndex == null &&
+                saved != null &&
+                saved.chapterIndex == startIdx)
+            ? saved.charOffset
+            : 0;
 
     if (!mounted) return;
     setState(() {
@@ -153,19 +260,24 @@ class _ReaderPageState extends State<ReaderPage> {
     });
 
     if (chapters.isNotEmpty) {
-      await _loadChapter(startIdx);
+      await _loadChapter(startIdx, initialCharOffset: initialCharOffset);
     } else if (mounted) {
       setState(() => _loading = false);
     }
   }
 
-  Future<void> _loadChapter(int index, {bool startAtLastPage = false}) async {
+  Future<void> _loadChapter(
+    int index, {
+    bool startAtLastPage = false,
+    int initialCharOffset = 0,
+  }) async {
     if (index < 0 || index >= _chapters.length) return;
     setState(() {
       _loading = true;
       _currentIndex = index;
       _currentPage = 0;
       _jumpToLastPageAfterLoad = startAtLastPage;
+      _pendingRestoreCharOffset = startAtLastPage ? 0 : initialCharOffset;
     });
 
     final chapter = _chapters[index];
@@ -188,7 +300,7 @@ class _ReaderPageState extends State<ReaderPage> {
       text = '章节加载失败：$e';
     }
 
-    await _saveProgress(index, chapter.title);
+    await _saveProgress(index, chapter.title, charOffset: initialCharOffset);
 
     if (!mounted) return;
     _pageController.dispose();
@@ -198,25 +310,58 @@ class _ReaderPageState extends State<ReaderPage> {
       _loading = false;
     });
 
-    if (_scrollController.hasClients) {
+    if (!_settings.pageTurnMode.isPaged) {
+      final restoreOffset = _pendingRestoreCharOffset;
+      _pendingRestoreCharOffset = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) return;
+        if (restoreOffset > 0 && _content.isNotEmpty) {
+          final maxExtent = _scrollController.position.maxScrollExtent;
+          final target =
+              (restoreOffset / _content.length).clamp(0.0, 1.0) * maxExtent;
+          _scrollController.jumpTo(target);
+        } else {
+          _scrollController.jumpTo(0);
+        }
+      });
+    } else if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
     }
   }
 
-  Future<void> _saveProgress(int chapterIndex, String chapterTitle) async {
+  Future<void> _saveProgress(
+    int chapterIndex,
+    String chapterTitle, {
+    int charOffset = 0,
+    bool triggerSync = true,
+  }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     await widget.db.upsertProgress(
       ReadingProgress(
         bookId: widget.book.id,
         chapterIndex: chapterIndex,
-        charOffset: 0,
+        charOffset: charOffset,
         chapterTitle: chapterTitle,
         updatedAt: now,
       ),
     );
-    if (widget.syncManager != null) {
+    if (triggerSync && widget.syncManager != null) {
+      _hasUnsyncedProgress = false;
       unawaited(widget.syncManager!.syncSilentlyIfEnabled());
+    } else {
+      _hasUnsyncedProgress = true;
     }
+  }
+
+  Future<void> _saveInChapterOffset(int charOffset) async {
+    if (_chapters.isEmpty) return;
+    final chapter = _chapters[_currentIndex];
+    await _saveProgress(
+      _currentIndex,
+      chapter.title,
+      charOffset: charOffset,
+      triggerSync: false,
+    );
   }
 
   Future<void> _addBookmark() async {
@@ -379,10 +524,21 @@ class _ReaderPageState extends State<ReaderPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: Text(
-                '目录（共 ${_chapters.length} 章）',
-                style: Theme.of(context).textTheme.titleMedium,
+              padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '目录（共 ${_chapters.length} 章）',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭目录',
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
               ),
             ),
             const Divider(height: 1),
@@ -435,15 +591,41 @@ class _ReaderPageState extends State<ReaderPage> {
       showDragHandle: true,
       builder: (context) => StatefulBuilder(
         builder: (context, setModalState) => SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.78,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('排版、字体与翻页', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 14),
-                const Text('翻页方式'),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '排版、字体与翻页',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        label: const Text('完成'),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text('翻页方式'),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -596,6 +778,10 @@ class _ReaderPageState extends State<ReaderPage> {
                         },
                       ),
                   ],
+                ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -784,9 +970,11 @@ class _ReaderPageState extends State<ReaderPage> {
           maxWidth: contentWidth,
           maxHeight: contentHeight,
         );
+        _lastPages = pages;
 
         if (_jumpToLastPageAfterLoad) {
           _jumpToLastPageAfterLoad = false;
+          _pendingRestoreCharOffset = 0;
           final lastIdx = (pages.length - 1).clamp(0, pages.length - 1);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && _pageController.hasClients) {
@@ -794,6 +982,20 @@ class _ReaderPageState extends State<ReaderPage> {
               setState(() => _currentPage = lastIdx);
             }
           });
+        } else if (_pendingRestoreCharOffset > 0) {
+          final targetPage = _pageIndexForCharOffset(
+            pages,
+            _pendingRestoreCharOffset,
+          );
+          _pendingRestoreCharOffset = 0;
+          if (targetPage > 0) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _pageController.hasClients) {
+                _pageController.jumpToPage(targetPage);
+                setState(() => _currentPage = targetPage);
+              }
+            });
+          }
         } else if (_currentPage >= pages.length) {
           final clamped = pages.length - 1;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -849,7 +1051,11 @@ class _ReaderPageState extends State<ReaderPage> {
                         ? const NeverScrollableScrollPhysics()
                         : const ClampingScrollPhysics(),
                     itemCount: pages.length,
-                    onPageChanged: (idx) => setState(() => _currentPage = idx),
+                    onPageChanged: (idx) {
+                      setState(() => _currentPage = idx);
+                      final offset = _charOffsetForPage(_lastPages, idx);
+                      unawaited(_saveInChapterOffset(offset));
+                    },
                     itemBuilder: (context, pageIndex) {
                       final slice = pages[pageIndex];
                       return Padding(

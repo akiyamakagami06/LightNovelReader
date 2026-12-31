@@ -88,25 +88,32 @@ class SyncSnapshot {
 
 /// Deterministic, idempotent merge: per-record newest `updatedAt` always wins.
 /// Newer reading progress on either Android or iOS is never overwritten by an older device.
+/// Local books (`sourceId == 'local'` / `local:` IDs) are kept device-only and stripped
+/// from cloud snapshots so they never resurrect as empty shells after deletion.
 SyncSnapshot mergeSyncSnapshots(
   SyncSnapshot local,
   SyncSnapshot remote, {
   required String deviceId,
   int? nowMs,
 }) {
-  final bookMap = <String, Book>{for (final b in local.books) b.id: b};
+  final bookMap = <String, Book>{
+    for (final b in local.books)
+      if (!b.isLocal) b.id: b,
+  };
   for (final r in remote.books) {
+    if (r.isLocal) continue;
     final l = bookMap[r.id];
     if (l == null || r.updatedAt > l.updatedAt) {
-      // Preserve local file path if this device already holds a local copy.
-      bookMap[r.id] = l != null && l.isLocal && l.localPath.isNotEmpty
-          ? r.copyWith(localPath: l.localPath)
-          : r;
+      bookMap[r.id] = r;
     }
   }
 
-  final progressMap = <String, ReadingProgress>{...local.progress};
+  final progressMap = <String, ReadingProgress>{
+    for (final entry in local.progress.entries)
+      if (!entry.key.startsWith('local:')) entry.key: entry.value,
+  };
   for (final entry in remote.progress.entries) {
+    if (entry.key.startsWith('local:')) continue;
     final l = progressMap[entry.key];
     if (l == null || entry.value.updatedAt > l.updatedAt) {
       progressMap[entry.key] = entry.value;
@@ -114,9 +121,11 @@ SyncSnapshot mergeSyncSnapshots(
   }
 
   final bookmarkMap = <String, Bookmark>{
-    for (final bm in local.bookmarks) bm.id: bm,
+    for (final bm in local.bookmarks)
+      if (!bm.bookId.startsWith('local:')) bm.id: bm,
   };
   for (final r in remote.bookmarks) {
+    if (r.bookId.startsWith('local:')) continue;
     final l = bookmarkMap[r.id];
     if (l == null || r.updatedAt > l.updatedAt) {
       bookmarkMap[r.id] = r;

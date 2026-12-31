@@ -125,7 +125,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
         targetSummary,
       );
       final existing = await widget.db.getBook(detail.book.id);
-      final inShelf = existing?.inShelf == true;
+      final inShelf = existing?.inShelf == true && existing?.deleted != true;
       final progress = existing != null
           ? await widget.db.getProgress(existing.id)
           : null;
@@ -188,6 +188,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
     if (book == null) return;
     final saved = book.copyWith(
       inShelf: true,
+      deleted: false,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
     await widget.db.upsertBook(saved);

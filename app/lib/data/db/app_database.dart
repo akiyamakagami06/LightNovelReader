@@ -9,7 +9,7 @@ class AppDatabase {
 
   final Database _db;
 
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
 
   static Future<AppDatabase> openDefault() async {
     final supportDir = await getApplicationSupportDirectory();
@@ -47,7 +47,8 @@ class AppDatabase {
         intro TEXT NOT NULL DEFAULT '',
         local_path TEXT NOT NULL DEFAULT '',
         in_shelf INTEGER NOT NULL DEFAULT 1,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
@@ -117,6 +118,11 @@ class AppDatabase {
     if (oldVersion < 2) {
       await _createSettingsTable(db);
     }
+    if (oldVersion < 3) {
+      await db.execute(
+        'ALTER TABLE books ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0',
+      );
+    }
   }
 
   static Future<void> _createSettingsTable(Database db) async {
@@ -148,11 +154,37 @@ class AppDatabase {
     );
   }
 
+  /// True SQLite UPSERT (`ON CONFLICT DO UPDATE`) so updating book metadata
+  /// NEVER triggers `ON DELETE CASCADE` on `chapters`, `reading_progress`, or `bookmarks`.
   Future<void> upsertBook(Book book) async {
-    await _db.insert(
-      'books',
-      book.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+    await _db.rawInsert(
+      '''
+      INSERT INTO books (
+        id, source_id, title, author, cover_url, intro, local_path, in_shelf, updated_at, deleted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        source_id = excluded.source_id,
+        title = excluded.title,
+        author = excluded.author,
+        cover_url = excluded.cover_url,
+        intro = excluded.intro,
+        local_path = excluded.local_path,
+        in_shelf = excluded.in_shelf,
+        updated_at = excluded.updated_at,
+        deleted = excluded.deleted
+      ''',
+      [
+        book.id,
+        book.sourceId,
+        book.title,
+        book.author,
+        book.coverUrl,
+        book.intro,
+        book.localPath,
+        book.inShelf ? 1 : 0,
+        book.updatedAt,
+        book.deleted ? 1 : 0,
+      ],
     );
   }
 
@@ -169,7 +201,7 @@ class AppDatabase {
   Future<List<Book>> getShelfBooks() async {
     final rows = await _db.query(
       'books',
-      where: 'in_shelf = 1',
+      where: 'in_shelf = 1 AND deleted = 0',
       orderBy: 'updated_at DESC',
     );
     return rows.map(Book.fromMap).toList();
@@ -226,6 +258,21 @@ class AppDatabase {
 
   Future<void> deleteBook(String bookId) async {
     await _db.delete('books', where: 'id = ?', whereArgs: [bookId]);
+  }
+
+  /// Soft-deletes a book with a tombstone timestamp so WebDAV sync propagates
+  /// the removal instead of resurrecting it, while clearing cached chapters.
+  Future<void> markBookDeleted(String bookId, {int? deletedAt}) async {
+    final now = deletedAt ?? DateTime.now().millisecondsSinceEpoch;
+    await _db.transaction((txn) async {
+      await txn.update(
+        'books',
+        {'in_shelf': 0, 'deleted': 1, 'updated_at': now},
+        where: 'id = ?',
+        whereArgs: [bookId],
+      );
+      await txn.delete('chapters', where: 'book_id = ?', whereArgs: [bookId]);
+    });
   }
 
   Future<void> replaceChapters(String bookId, List<Chapter> chapters) async {

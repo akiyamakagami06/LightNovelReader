@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:charset/charset.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -8,6 +10,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:light_novel_reader/data/db/app_database.dart';
+import 'package:light_novel_reader/data/local/local_book_importer.dart';
+import 'package:light_novel_reader/data/local/txt_parser.dart';
 import 'package:light_novel_reader/data/models.dart';
 import 'package:light_novel_reader/data/sync/sync_models.dart';
 import 'package:light_novel_reader/data/sync/webdav_sync_service.dart';
@@ -154,5 +158,131 @@ void main() {
     await iosSync.syncNow();
     await androidSync.syncNow();
     expect((await androidDb.getProgress('wenku8_web:book1'))?.chapterIndex, 7);
+  });
+
+  test('upsertBook preserves chapters and reading progress without cascade wipe', () async {
+    final tempDir = await Directory.systemTemp.createTemp('lnr_upsert_');
+    final db = await AppDatabase.openAt(
+      p.join(tempDir.path, 'app.db'),
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(() async {
+      await db.close();
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    final importer = LocalBookImporter(
+      db: db,
+      storageRootProvider: () async => tempDir,
+    );
+    final book = await importer.importBytes(
+      fileName: '正文保活测试.txt',
+      bytes: Uint8List.fromList(
+        utf8.encode('第一章 开篇\n这里是第一章正文。\n\n第二章 继续\n这里是第二章正文。'),
+      ),
+    );
+    await db.upsertProgress(
+      ReadingProgress(
+        bookId: book.id,
+        chapterIndex: 1,
+        charOffset: 42,
+        chapterTitle: '第二章 继续',
+        updatedAt: 5000,
+      ),
+    );
+
+    // Updating book metadata must NOT wipe chapters or reading progress.
+    await db.upsertBook(book.copyWith(intro: '更新了简介', updatedAt: 6000));
+
+    final chapters = await db.getChapters(book.id);
+    final progress = await db.getProgress(book.id);
+    expect(chapters.length, 2);
+    expect(await File(chapters.first.cachedPath).readAsString(), contains('第一章正文'));
+    expect(progress?.chapterIndex, 1);
+    expect(progress?.charOffset, 42);
+  });
+
+  test('WebDAV sync strips legacy local books and keeps deleted books deleted', () async {
+    final tempDir = await Directory.systemTemp.createTemp('lnr_del_sync_');
+    final db = await AppDatabase.openAt(
+      p.join(tempDir.path, 'dev.db'),
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(() async {
+      await db.close();
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    // Seed a legacy remote snapshot that still contains a local book + an online book.
+    List<int>? remoteBytes = utf8.encode(
+      const SyncSnapshot(
+        deviceId: 'old_device',
+        updatedAt: 1000,
+        books: [
+          Book(
+            id: 'local:deadbeef',
+            sourceId: 'local',
+            title: '旧版残留本地书',
+            updatedAt: 1000,
+          ),
+          Book(
+            id: 'wenku8_web:online1',
+            sourceId: 'wenku8_web',
+            title: '在线测试书',
+            updatedAt: 1000,
+          ),
+        ],
+        progress: {},
+        bookmarks: [],
+        sources: [],
+      ).encodeJson(),
+    );
+
+    final mockWebDav = MockClient((request) async {
+      if (request.method == 'GET') {
+        return http.Response.bytes(remoteBytes!, 200);
+      }
+      if (request.method == 'PUT') {
+        remoteBytes = request.bodyBytes;
+        return http.Response('', 201);
+      }
+      return http.Response('Method Not Allowed', 405);
+    });
+
+    final sync = SyncManager(db: db, client: mockWebDav);
+    await sync.saveConfig(
+      const WebDavConfig(
+        enabled: true,
+        baseUrl: 'https://dav.example.com/LNR',
+        username: 'u',
+        password: 'p',
+      ),
+    );
+
+    // 1. First sync pulls online book and strips legacy local book from cloud.
+    await sync.syncNow();
+    final shelfAfterFirst = await db.getShelfBooks();
+    expect(shelfAfterFirst.any((b) => b.id == 'local:deadbeef'), isFalse);
+    expect(shelfAfterFirst.any((b) => b.id == 'wenku8_web:online1'), isTrue);
+
+    // 2. Delete the online book locally -> sync again -> must NOT resurrect!
+    final importer = LocalBookImporter(
+      db: db,
+      storageRootProvider: () async => tempDir,
+    );
+    await importer.removeBookAndFiles(shelfAfterFirst.first);
+    await sync.syncNow();
+
+    final shelfAfterDelete = await db.getShelfBooks();
+    expect(shelfAfterDelete, isEmpty);
+  });
+
+  test('TxtParser decodes GBK-encoded Chinese novels cleanly', () {
+    const sample = '第一卷\r\n第一章 相遇\r\n在樱花飘落的坂道上，少年停下了脚步。';
+    final gbkBytes = Uint8List.fromList(gbk.encode(sample));
+    final parsed = TxtParser.parse(fileName: '樱花测试.txt', bytes: gbkBytes);
+    expect(parsed.chapters.length, 1);
+    expect(parsed.chapters.first.title, '第一章 相遇');
+    expect(parsed.chapters.first.content, contains('在樱花飘落的坂道上'));
   });
 }

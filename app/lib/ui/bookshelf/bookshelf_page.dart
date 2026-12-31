@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -433,6 +435,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
         }
       } catch (_) {}
     }
+    if (widget.syncManager != null) {
+      await widget.syncManager!.syncSilentlyIfEnabled();
+    }
     await _reload();
   }
 
@@ -486,6 +491,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
     );
     if (ok == true) {
       await widget.importer.removeBookAndFiles(item.book);
+      if (widget.syncManager != null) {
+        unawaited(widget.syncManager!.syncSilentlyIfEnabled());
+      }
       await _reload();
     }
   }

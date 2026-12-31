@@ -189,9 +189,15 @@ class SyncManager {
       final provider = WebDavSyncProvider(config: config, client: client);
       final deviceId = await _getOrCreateDeviceId();
 
-      final localBooks = await db.getAllBooks();
-      final localProgressList = await db.getAllProgress();
-      final localBookmarks = await db.getAllBookmarks();
+      final localBooks = (await db.getAllBooks())
+          .where((b) => !b.isLocal)
+          .toList();
+      final localProgressList = (await db.getAllProgress())
+          .where((p) => !p.bookId.startsWith('local:'))
+          .toList();
+      final localBookmarks = (await db.getAllBookmarks())
+          .where((bm) => !bm.bookId.startsWith('local:'))
+          .toList();
       final localSources = await db.getBookSources();
 
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -215,8 +221,13 @@ class SyncManager {
             );
 
       // Apply merged data back into local SQLite.
+      // Note: `upsertBook` uses ON CONFLICT DO UPDATE so chapters/progress are preserved.
       for (final book in merged.books) {
+        if (book.isLocal) continue;
         await db.upsertBook(book);
+        if (book.deleted) {
+          await db.markBookDeleted(book.id, deletedAt: book.updatedAt);
+        }
       }
       for (final progress in merged.progress.values) {
         if (merged.books.any((b) => b.id == progress.bookId)) {
@@ -237,7 +248,7 @@ class SyncManager {
 
       return SyncResult(
         syncedAt: now,
-        bookCount: merged.books.length,
+        bookCount: merged.books.where((b) => !b.deleted).length,
         progressCount: merged.progress.length,
         sourceCount: merged.sources.length,
       );

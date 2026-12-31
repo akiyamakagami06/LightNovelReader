@@ -114,12 +114,16 @@ class LocalBookImporter {
   }
 
   Future<void> removeBookAndFiles(Book book) async {
-    await db.deleteBook(book.id);
-    if (book.localPath.isNotEmpty) {
-      final dir = Directory(book.localPath);
-      if (await dir.exists()) {
-        await dir.delete(recursive: true);
+    if (book.isLocal) {
+      await db.deleteBook(book.id);
+      if (book.localPath.isNotEmpty) {
+        final dir = Directory(book.localPath);
+        if (await dir.exists()) {
+          await dir.delete(recursive: true);
+        }
       }
+    } else {
+      await db.markBookDeleted(book.id);
     }
   }
 }

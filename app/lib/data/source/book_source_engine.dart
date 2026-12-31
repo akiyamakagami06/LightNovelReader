@@ -530,7 +530,7 @@ class BookSourceEngine {
             updatedAt: now,
           ),
         );
-      } else if (!existing.inShelf || existing.coverUrl.isEmpty) {
+      } else if (!existing.deleted && (!existing.inShelf || existing.coverUrl.isEmpty)) {
         await db.upsertBook(
           existing.copyWith(
             inShelf: true,
