@@ -116,6 +116,20 @@ void main() {
     );
     expect(pages.length, greaterThan(2));
     expect(pages.first.blocks.first.isHeader, isTrue);
+
+    final scaledPages = ReaderPaginator.paginate(
+      volumeName: '第一卷',
+      chapterTitle: '第一章 分页测试',
+      paragraphs: longParagraphs,
+      bodyStyle: const TextStyle(fontSize: 18, height: 1.75),
+      titleStyle: const TextStyle(fontSize: 22, height: 1.35),
+      paragraphSpacing: 12,
+      firstLineIndent: true,
+      maxWidth: 320,
+      maxHeight: 420,
+      textScaler: const TextScaler.linear(1.25),
+    );
+    expect(scaledPages.length, greaterThan(pages.length));
   });
 
   testWidgets('ReaderPage loads chapters, navigates next and saves progress', (

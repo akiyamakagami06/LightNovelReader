@@ -43,10 +43,12 @@ class ReaderPaginator {
     required List<String> paragraphs,
     required TextStyle bodyStyle,
     required TextStyle titleStyle,
+    TextStyle? volumeStyle,
     required double paragraphSpacing,
     required bool firstLineIndent,
     required double maxWidth,
     required double maxHeight,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     if (maxWidth <= 40 || maxHeight <= 60) {
       return [
@@ -64,6 +66,9 @@ class ReaderPaginator {
       ];
     }
 
+    // Reserve a small bottom safety margin so CJK glyph descenders and
+    // subpixel rounding across multiple paragraphs never clip the last line.
+    final effectiveMaxHeight = (maxHeight - 14.0).clamp(60.0, maxHeight);
     final pages = <ReaderPageSlice>[];
     var currentBlocks = <ReaderPageBlock>[];
     var usedHeight = 0.0;
@@ -80,6 +85,7 @@ class ReaderPaginator {
       final tp = TextPainter(
         text: TextSpan(text: text, style: style),
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
       )..layout(maxWidth: maxWidth);
       final h = tp.height;
       tp.dispose();
@@ -87,10 +93,15 @@ class ReaderPaginator {
     }
 
     if (chapterTitle.isNotEmpty) {
+      final volH = volumeName.isNotEmpty
+          ? measureTextHeight(
+                volumeName,
+                volumeStyle ?? const TextStyle(fontSize: 12),
+              ) +
+              4.0
+          : 0.0;
       final headerHeight =
-          measureTextHeight(chapterTitle, titleStyle) +
-          (volumeName.isNotEmpty ? 22.0 : 0.0) +
-          20.0;
+          measureTextHeight(chapterTitle, titleStyle) + volH + 22.0;
       currentBlocks.add(
         ReaderPageBlock.header(
           volumeName: volumeName,
@@ -105,7 +116,7 @@ class ReaderPaginator {
       if (imgMatch != null) {
         final token = imgMatch.group(1)!;
         // Put illustrations on their own clean page if current page already has content.
-        if (currentBlocks.isNotEmpty && usedHeight > maxHeight * 0.35) {
+        if (currentBlocks.isNotEmpty && usedHeight > effectiveMaxHeight * 0.35) {
           flushPage();
         }
         currentBlocks.add(ReaderPageBlock.image(token));
@@ -115,19 +126,20 @@ class ReaderPaginator {
 
       var remaining = _formatPara(raw, firstLineIndent);
       while (remaining.isNotEmpty) {
-        final avail = maxHeight - usedHeight;
+        final avail = effectiveMaxHeight - usedHeight;
         final fullHeight = measureTextHeight(remaining, bodyStyle);
 
-        if (fullHeight + paragraphSpacing <= avail) {
+        if (fullHeight + paragraphSpacing + 1.0 <= avail) {
           currentBlocks.add(ReaderPageBlock.text(remaining));
-          usedHeight += fullHeight + paragraphSpacing;
+          usedHeight += fullHeight + paragraphSpacing + 1.0;
           remaining = '';
           break;
         }
 
         // If very little vertical space remains, move paragraph to next page first.
-        final singleLineHeight = (bodyStyle.fontSize ?? 18.0) * (bodyStyle.height ?? 1.7);
-        if (avail < singleLineHeight * 1.1 && currentBlocks.isNotEmpty) {
+        final scaledFontSize = textScaler.scale(bodyStyle.fontSize ?? 18.0);
+        final singleLineHeight = scaledFontSize * (bodyStyle.height ?? 1.7);
+        if (avail < singleLineHeight * 1.15 && currentBlocks.isNotEmpty) {
           flushPage();
           continue;
         }
@@ -136,12 +148,13 @@ class ReaderPaginator {
         final tp = TextPainter(
           text: TextSpan(text: remaining, style: bodyStyle),
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
         )..layout(maxWidth: maxWidth);
         final lines = tp.computeLineMetrics();
         var fitHeight = 0.0;
         var fitLineCount = 0;
         for (final line in lines) {
-          if (fitHeight + line.height > avail) break;
+          if (fitHeight + line.height + 1.0 > avail) break;
           fitHeight += line.height;
           fitLineCount++;
         }

@@ -1100,10 +1100,16 @@ class _ReaderPageState extends State<ReaderPage> {
           paragraphs: paragraphs,
           bodyStyle: _bodyStyle(palette),
           titleStyle: _titleStyle(palette),
+          volumeStyle: TextStyle(
+            fontFamily: _settings.resolvedFontFamily,
+            fontSize: 12,
+            color: palette.secondary,
+          ),
           paragraphSpacing: _settings.paragraphSpacing,
           firstLineIndent: _settings.firstLineIndent,
           maxWidth: contentWidth,
           maxHeight: contentHeight,
+          textScaler: MediaQuery.textScalerOf(context),
         );
         _lastPages = pages;
 
