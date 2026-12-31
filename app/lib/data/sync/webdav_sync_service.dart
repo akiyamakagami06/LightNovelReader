@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 
 import '../db/app_database.dart';
+import '../models.dart';
 import 'sync_models.dart';
 
 class WebDavConfig {
@@ -218,6 +219,7 @@ class SyncManager {
               remoteSnapshot,
               deviceId: deviceId,
               nowMs: now,
+              lastSyncAt: config.lastSyncAt,
             );
 
       // Apply merged data back into local SQLite.
@@ -254,6 +256,43 @@ class SyncManager {
       );
     } finally {
       _syncing = false;
+    }
+  }
+
+  /// Checks whether another device has uploaded a different, newer/further
+  /// reading progress for [bookId] on WebDAV so the reader can offer a jump prompt.
+  Future<ReadingProgress?> checkRemoteNewerProgress(
+    String bookId, {
+    required int localChapterIndex,
+    required int localCharOffset,
+    WebDavConfig? overrideConfig,
+  }) async {
+    if (bookId.startsWith('local:')) return null;
+    final config = overrideConfig ?? await loadConfig();
+    if (!config.enabled || !config.isConfigured) return null;
+    try {
+      final deviceId = await _getOrCreateDeviceId();
+      final provider = WebDavSyncProvider(config: config, client: client);
+      final remote = await provider.downloadSnapshot();
+      if (remote == null || remote.deviceId == deviceId) return null;
+      final candidate = remote.progress[bookId];
+      if (candidate == null) return null;
+      final sameSpot =
+          candidate.chapterIndex == localChapterIndex &&
+          (candidate.charOffset - localCharOffset).abs() < 30;
+      if (sameSpot) return null;
+
+      final isFurther =
+          candidate.chapterIndex > localChapterIndex ||
+          (candidate.chapterIndex == localChapterIndex &&
+              candidate.charOffset > localCharOffset + 30);
+      final isNewerThanLastSync = candidate.updatedAt > config.lastSyncAt;
+      if (isFurther || isNewerThanLastSync) {
+        return candidate;
+      }
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 

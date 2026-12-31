@@ -332,4 +332,141 @@ void main() {
     expect(restoredProgress?.chapterIndex, 1);
     expect(restoredProgress?.charOffset, 18);
   });
+
+  test('Offline conflict prefers further progress; non-conflict prefers latest time', () {
+    // Case 1: Both Android and iOS read the SAME book offline after lastSyncAt (1000).
+    // Android reached ch 10 at t=2000; iOS reached ch 5 at t=3000 -> ch 10 must win!
+    final androidOffline = SyncSnapshot(
+      deviceId: 'android',
+      updatedAt: 2000,
+      books: const [
+        Book(id: 'b1', sourceId: 'wenku8_web', title: '冲突测试书', updatedAt: 1000),
+      ],
+      progress: const {
+        'b1': ReadingProgress(
+          bookId: 'b1',
+          chapterIndex: 10,
+          charOffset: 100,
+          chapterTitle: '第十章',
+          updatedAt: 2000,
+        ),
+      },
+      bookmarks: const [],
+      sources: const [],
+    );
+    final iosOffline = SyncSnapshot(
+      deviceId: 'ios',
+      updatedAt: 3000,
+      books: const [
+        Book(id: 'b1', sourceId: 'wenku8_web', title: '冲突测试书', updatedAt: 1000),
+      ],
+      progress: const {
+        'b1': ReadingProgress(
+          bookId: 'b1',
+          chapterIndex: 5,
+          charOffset: 20,
+          chapterTitle: '第五章',
+          updatedAt: 3000,
+        ),
+      },
+      bookmarks: const [],
+      sources: const [],
+    );
+    final conflictMerged = mergeSyncSnapshots(
+      androidOffline,
+      iosOffline,
+      deviceId: 'android',
+      lastSyncAt: 1000,
+    );
+    expect(conflictMerged.progress['b1']?.chapterIndex, 10);
+    expect(conflictMerged.progress['b1']?.updatedAt, 3000);
+
+    // Case 2: No conflict (Android already synced at t=2000 <= lastSyncAt=2500;
+    // iOS intentionally jumped back to ch 1 at t=3000) -> latest timestamp (ch 1) wins!
+    final nonConflictMerged = mergeSyncSnapshots(
+      androidOffline,
+      SyncSnapshot(
+        deviceId: 'ios',
+        updatedAt: 3000,
+        books: iosOffline.books,
+        progress: const {
+          'b1': ReadingProgress(
+            bookId: 'b1',
+            chapterIndex: 1,
+            charOffset: 0,
+            chapterTitle: '第一章',
+            updatedAt: 3000,
+          ),
+        },
+        bookmarks: const [],
+        sources: const [],
+      ),
+      deviceId: 'android',
+      lastSyncAt: 2500,
+    );
+    expect(nonConflictMerged.progress['b1']?.chapterIndex, 1);
+  });
+
+  test('checkRemoteNewerProgress detects another device progress and skips same device', () async {
+    final tempDir = await Directory.systemTemp.createTemp('lnr_remote_jump_');
+    final db = await AppDatabase.openAt(
+      p.join(tempDir.path, 'app.db'),
+      factory: databaseFactoryFfi,
+    );
+    addTearDown(() async {
+      await db.close();
+      if (await tempDir.exists()) await tempDir.delete(recursive: true);
+    });
+
+    final remoteJson = const SyncSnapshot(
+      deviceId: 'other_iphone',
+      updatedAt: 5000,
+      books: [
+        Book(id: 'wenku8_web:b1', sourceId: 'wenku8_web', title: '测试书', updatedAt: 1000),
+      ],
+      progress: {
+        'wenku8_web:b1': ReadingProgress(
+          bookId: 'wenku8_web:b1',
+          chapterIndex: 12,
+          charOffset: 240,
+          chapterTitle: '第十二章',
+          updatedAt: 5000,
+        ),
+      },
+      bookmarks: [],
+      sources: [],
+    ).encodeJson();
+
+    final mockWebDav = MockClient((request) async {
+      return http.Response.bytes(utf8.encode(remoteJson), 200);
+    });
+
+    final sync = SyncManager(db: db, client: mockWebDav);
+    await sync.saveConfig(
+      const WebDavConfig(
+        enabled: true,
+        baseUrl: 'https://dav.example.com/LNR',
+        username: 'u',
+        password: 'p',
+        lastSyncAt: 1000,
+      ),
+    );
+
+    final candidate = await sync.checkRemoteNewerProgress(
+      'wenku8_web:b1',
+      localChapterIndex: 4,
+      localCharOffset: 0,
+    );
+    expect(candidate, isNotNull);
+    expect(candidate?.chapterIndex, 12);
+    expect(candidate?.chapterTitle, '第十二章');
+
+    // Already at the exact same spot -> no prompt needed.
+    final sameSpot = await sync.checkRemoteNewerProgress(
+      'wenku8_web:b1',
+      localChapterIndex: 12,
+      localCharOffset: 245,
+    );
+    expect(sameSpot, isNull);
+  });
 }

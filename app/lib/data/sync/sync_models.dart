@@ -86,8 +86,21 @@ class SyncSnapshot {
   }
 }
 
-/// Deterministic, idempotent merge: per-record newest `updatedAt` always wins.
-/// Newer reading progress on either Android or iOS is never overwritten by an older device.
+bool _isProgressFurther(ReadingProgress a, ReadingProgress b) {
+  if (a.chapterIndex != b.chapterIndex) {
+    return a.chapterIndex > b.chapterIndex;
+  }
+  return a.charOffset > b.charOffset;
+}
+
+/// Deterministic, idempotent merge:
+/// - Books / bookmarks / sources: newest `updatedAt` wins.
+/// - Reading progress:
+///   - When there is NO offline conflict (at most one side changed after `lastSyncAt`),
+///     newest `updatedAt` wins so users can freely re-read earlier chapters.
+///   - When BOTH devices modified the same book offline (`l.updatedAt > lastSyncAt`
+///     and `r.updatedAt > lastSyncAt`), further reading progress wins so offline
+///     progress is never rolled back.
 /// Local books (`sourceId == 'local'` / `local:` IDs) are kept device-only and stripped
 /// from cloud snapshots so they never resurrect as empty shells after deletion.
 SyncSnapshot mergeSyncSnapshots(
@@ -95,6 +108,7 @@ SyncSnapshot mergeSyncSnapshots(
   SyncSnapshot remote, {
   required String deviceId,
   int? nowMs,
+  int lastSyncAt = 0,
 }) {
   final bookMap = <String, Book>{
     for (final b in local.books)
@@ -115,8 +129,30 @@ SyncSnapshot mergeSyncSnapshots(
   for (final entry in remote.progress.entries) {
     if (entry.key.startsWith('local:')) continue;
     final l = progressMap[entry.key];
-    if (l == null || entry.value.updatedAt > l.updatedAt) {
-      progressMap[entry.key] = entry.value;
+    final r = entry.value;
+    if (l == null) {
+      progressMap[entry.key] = r;
+      continue;
+    }
+
+    final bothModifiedOffline =
+        lastSyncAt > 0 &&
+        l.updatedAt > lastSyncAt &&
+        r.updatedAt > lastSyncAt &&
+        (l.chapterIndex != r.chapterIndex || l.charOffset != r.charOffset);
+
+    if (bothModifiedOffline) {
+      final winner = _isProgressFurther(r, l) ? r : l;
+      final mergedTime = l.updatedAt > r.updatedAt ? l.updatedAt : r.updatedAt;
+      progressMap[entry.key] = ReadingProgress(
+        bookId: winner.bookId,
+        chapterIndex: winner.chapterIndex,
+        charOffset: winner.charOffset,
+        chapterTitle: winner.chapterTitle,
+        updatedAt: mergedTime,
+      );
+    } else if (r.updatedAt > l.updatedAt) {
+      progressMap[entry.key] = r;
     }
   }
 

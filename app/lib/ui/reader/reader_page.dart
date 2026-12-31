@@ -66,6 +66,8 @@ class _ReaderPageState extends State<ReaderPage> {
   ReaderSettings _settings = const ReaderSettings();
   Timer? _readingMinuteTimer;
   Timer? _scrollSaveDebounce;
+  Timer? _remoteBannerTimer;
+  ReadingProgress? _remoteJumpCandidate;
 
   @override
   void initState() {
@@ -84,6 +86,7 @@ class _ReaderPageState extends State<ReaderPage> {
     SakuraTapOverlay.exitReader();
     _readingMinuteTimer?.cancel();
     _scrollSaveDebounce?.cancel();
+    _remoteBannerTimer?.cancel();
     _scrollController.removeListener(_onScrollPositionChanged);
     if (_hasUnsyncedProgress && widget.syncManager != null) {
       unawaited(widget.syncManager!.syncSilentlyIfEnabled());
@@ -260,16 +263,51 @@ class _ReaderPageState extends State<ReaderPage> {
     });
 
     if (chapters.isNotEmpty) {
-      await _loadChapter(startIdx, initialCharOffset: initialCharOffset);
+      await _loadChapter(
+        startIdx,
+        initialCharOffset: initialCharOffset,
+        triggerSync: false,
+      );
+      if (!widget.book.isLocal &&
+          widget.syncManager != null &&
+          widget.initialChapterIndex == null) {
+        unawaited(_checkRemoteProgressPrompt(startIdx, initialCharOffset));
+      }
     } else if (mounted) {
       setState(() => _loading = false);
     }
+  }
+
+  Future<void> _checkRemoteProgressPrompt(
+    int localChapterIndex,
+    int localCharOffset,
+  ) async {
+    final manager = widget.syncManager;
+    if (manager == null) return;
+    final candidate = await manager.checkRemoteNewerProgress(
+      widget.book.id,
+      localChapterIndex: localChapterIndex,
+      localCharOffset: localCharOffset,
+    );
+    if (!mounted || candidate == null) return;
+    if (candidate.chapterIndex < 0 ||
+        candidate.chapterIndex >= _chapters.length) {
+      return;
+    }
+    setState(() => _remoteJumpCandidate = candidate);
+    _remoteBannerTimer?.cancel();
+    _remoteBannerTimer = Timer(const Duration(seconds: 9), () {
+      if (mounted) {
+        setState(() => _remoteJumpCandidate = null);
+      }
+    });
   }
 
   Future<void> _loadChapter(
     int index, {
     bool startAtLastPage = false,
     int initialCharOffset = 0,
+    bool triggerSync = true,
   }) async {
     if (index < 0 || index >= _chapters.length) return;
     setState(() {
@@ -300,7 +338,12 @@ class _ReaderPageState extends State<ReaderPage> {
       text = '章节加载失败：$e';
     }
 
-    await _saveProgress(index, chapter.title, charOffset: initialCharOffset);
+    await _saveProgress(
+      index,
+      chapter.title,
+      charOffset: initialCharOffset,
+      triggerSync: triggerSync,
+    );
 
     if (!mounted) return;
     _pageController.dispose();
@@ -869,7 +912,99 @@ class _ReaderPageState extends State<ReaderPage> {
               paragraphs: paragraphs,
             ),
           if (_showHud) _buildBottomBar(),
+          if (!_showHud && _remoteJumpCandidate != null)
+            _buildRemoteJumpBanner(_remoteJumpCandidate!),
         ],
+      ),
+    );
+  }
+
+  Widget _buildRemoteJumpBanner(ReadingProgress candidate) {
+    final tokens = AppThemeTokens.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final label = candidate.chapterTitle.trim().isNotEmpty
+        ? candidate.chapterTitle.trim()
+        : '第 ${candidate.chapterIndex + 1} 章';
+
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 44,
+      child: SafeArea(
+        top: false,
+        child: Material(
+          elevation: 6,
+          color: tokens.navSurface.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: tokens.navBorderColor.withValues(alpha: 0.85),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_done_outlined, size: 18, color: cs.primary),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '检测到其他设备有更新进度',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '已读至「$label」',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: () {
+                    _remoteBannerTimer?.cancel();
+                    setState(() => _remoteJumpCandidate = null);
+                    unawaited(
+                      _loadChapter(
+                        candidate.chapterIndex,
+                        initialCharOffset: candidate.charOffset,
+                        triggerSync: false,
+                      ),
+                    );
+                  },
+                  child: const Text('跳转'),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: '忽略',
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () {
+                    _remoteBannerTimer?.cancel();
+                    setState(() => _remoteJumpCandidate = null);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
